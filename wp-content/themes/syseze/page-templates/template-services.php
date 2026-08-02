@@ -28,7 +28,7 @@ $arrow = syseze_arrow();
 	<div class="container">
 		<div class="section-head reveal">
 			<span class="eyebrow">Our services</span>
-			<h2>Seven practices. One accountable team.</h2>
+			<h2>Eight practices. One accountable team.</h2>
 		</div>
 		<div class="card-grid">
 			<?php
@@ -40,6 +40,7 @@ $arrow = syseze_arrow();
 				array( 'cyber-security', 'Cyber Security', 'Threat detection, compliance, and response programs that protect what matters — before it gets exploited.', '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' ),
 				array( 'business-support', 'Business Support', 'Managed IT support on a pay-as-you-go model — senior engineers on standby, real fixes in real time.', '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>' ),
 				array( 'iam-services', 'IAM Services', 'Identity and access management — SSO, MFA, Zero Trust, and full user lifecycle automation across every system.', '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>' ),
+				array( 'ai-development', 'AI Development', 'Web and app development powered by AI — we build, launch, and manage your product end to end.', '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>' ),
 			);
 			foreach ( $svcs as $i => $svc ) {
 				$delay = $i ? ' delay-' . $i : '';
