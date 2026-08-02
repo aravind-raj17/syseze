@@ -55,6 +55,10 @@ function syseze_seo_page_data() {
 			'title' => 'Managed IT Support India | 24/7 Business IT Services | SysEze',
 			'desc'  => '24/7 managed IT support for Indian enterprises. Pay-as-you-go business IT services that keep your operations running and your team productive.',
 		],
+		'ai-development' => [
+			'title' => 'AI Development Services India | Web & App Development with AI | SysEze',
+			'desc'  => 'AI-powered web and app development for enterprises in India and globally. SysEze builds, launches and manages custom websites and applications end to end using AI-driven engineering.',
+		],
 		'contact' => [
 			'title' => 'Contact SysEze | IAM & Managed IT Services India',
 			'desc'  => 'Get in touch with SysEze Tech for IAM, cloud, cyber security and managed IT services. Serving enterprises across India and globally.',
@@ -270,6 +274,11 @@ add_action( 'wp_head', function () {
 			'description' => '24/7 managed IT support and pay-as-you-go business IT services for enterprises.',
 			'keywords'    => 'managed IT support India, 24/7 IT support, business IT services, managed services',
 		],
+		'ai-development' => [
+			'name'        => 'AI Development Services',
+			'description' => 'AI-powered web and app development — full-stack build, launch and ongoing management using AI-driven engineering.',
+			'keywords'    => 'AI development India, AI web development, AI app development, AI software development',
+		],
 	];
 
 	/* ── LocalBusiness (contact page) ── */
@@ -428,7 +437,7 @@ add_action( 'template_redirect', function () {
 
 	echo syseze_sitemap_url( home_url( '/' ), gmdate( 'c' ), 'weekly', '1.0' );
 
-	$high_priority = [ 'services', 'iam-services', 'cloud-services', 'it-consulting', 'migration-services', 'network-design', 'cyber-security', 'business-support' ];
+	$high_priority = [ 'services', 'iam-services', 'cloud-services', 'it-consulting', 'migration-services', 'network-design', 'cyber-security', 'business-support', 'ai-development' ];
 
 	foreach ( $pages as $page ) {
 		$priority = in_array( $page->post_name, $high_priority, true ) ? '0.9' : '0.8';
