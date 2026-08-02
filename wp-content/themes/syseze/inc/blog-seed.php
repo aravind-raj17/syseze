@@ -363,11 +363,7 @@ function syseze_localise_blog_heroes() {
 add_action( 'init', 'syseze_localise_blog_heroes', 102 );
 
 /* ─── seeder v2: three more starter blog posts, local images from the start ─── */
-function syseze_seed_blog_posts_v2() {
-	if ( get_option( 'syseze_blog_seeded_v2' ) ) {
-		return;
-	}
-
+function syseze_build_blog_posts_v2_data() {
 	$img_base = get_template_directory_uri() . '/assets/images/blog/';
 
 	/* ══ POST 4 ══════════════════════════════════════════════════════ */
@@ -581,7 +577,19 @@ HTML;
 		],
 	];
 
-	foreach ( $posts as $pd ) {
+	return $posts;
+}
+
+/* ─── seeder v2: insert, with kses filters disabled so <style> blocks survive ─── */
+function syseze_seed_blog_posts_v2() {
+	if ( get_option( 'syseze_blog_seeded_v2' ) ) {
+		return;
+	}
+
+	require_once ABSPATH . 'wp-admin/includes/kses.php';
+	kses_remove_filters();
+
+	foreach ( syseze_build_blog_posts_v2_data() as $pd ) {
 		if ( get_page_by_path( $pd['slug'], OBJECT, 'post' ) ) {
 			continue;
 		}
@@ -611,6 +619,30 @@ HTML;
 		wp_insert_post( $args );
 	}
 
+	kses_init_filters();
 	update_option( 'syseze_blog_seeded_v2', '1' );
 }
 add_action( 'init', 'syseze_seed_blog_posts_v2', 103 );
+
+/* ─── one-time repair: the initial v2 insert ran on an anonymous request, so   ─── */
+/* ─── WordPress's KSES filter stripped the <style> tags from post_content.     ─── */
+/* ─── Re-save the correct content with kses filters disabled.                  ─── */
+function syseze_repair_blog_posts_v2_kses() {
+	if ( get_option( 'syseze_blog_v2_kses_fix_v1' ) ) {
+		return;
+	}
+
+	require_once ABSPATH . 'wp-admin/includes/kses.php';
+	kses_remove_filters();
+
+	foreach ( syseze_build_blog_posts_v2_data() as $pd ) {
+		$post = get_page_by_path( $pd['slug'], OBJECT, 'post' );
+		if ( $post ) {
+			wp_update_post( [ 'ID' => $post->ID, 'post_content' => $pd['content'] ] );
+		}
+	}
+
+	kses_init_filters();
+	update_option( 'syseze_blog_v2_kses_fix_v1', '1' );
+}
+add_action( 'init', 'syseze_repair_blog_posts_v2_kses', 104 );
