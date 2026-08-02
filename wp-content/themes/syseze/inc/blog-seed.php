@@ -361,3 +361,256 @@ function syseze_localise_blog_heroes() {
 	update_option( 'syseze_blog_local_heroes_v1', '1' );
 }
 add_action( 'init', 'syseze_localise_blog_heroes', 102 );
+
+/* ─── seeder v2: three more starter blog posts, local images from the start ─── */
+function syseze_seed_blog_posts_v2() {
+	if ( get_option( 'syseze_blog_seeded_v2' ) ) {
+		return;
+	}
+
+	$img_base = get_template_directory_uri() . '/assets/images/blog/';
+
+	/* ══ POST 4 ══════════════════════════════════════════════════════ */
+	$post4_content_raw = <<<'HTML'
+<style>
+.uplink-post{font-family:Georgia,serif;color:#1a1714;max-width:760px;margin:0 auto;line-height:1.65;font-size:18px;}
+.uplink-post .uplink-meta{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;font-weight:600;margin-bottom:16px;}
+.uplink-post .uplink-meta .tag{color:#b8451e;}
+.uplink-post .uplink-dek{font-size:22px;line-height:1.4;color:#3d3631;font-style:italic;margin:0 0 28px;}
+.uplink-post figure.uplink-hero{margin:0 0 36px;}
+.uplink-post figure.uplink-hero img{width:100%;height:auto;display:block;}
+.uplink-post figure.uplink-hero figcaption{font-size:14px;color:#7a6f63;font-style:italic;text-align:center;margin-top:10px;}
+.uplink-post h2{font-family:Georgia,serif;font-weight:400;font-size:32px;line-height:1.1;margin:2em 0 .5em;letter-spacing:-.02em;}
+.uplink-post h2 em{color:#b8451e;font-style:italic;}
+.uplink-post h3{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#7a6f63;margin:2em 0 .4em;font-weight:600;}
+.uplink-post p{margin:0 0 1.2em;}
+.uplink-post ul{padding-left:1.4em;margin:1.2em 0;}
+.uplink-post ul li{margin-bottom:.5em;}
+.uplink-post ul li::marker{color:#b8451e;}
+.uplink-post blockquote.uplink-pq{margin:2em 0;padding:0 0 0 24px;border-left:3px solid #b8451e;font-family:Georgia,serif;font-style:italic;font-size:26px;line-height:1.25;color:#1a1714;}
+.uplink-post blockquote.uplink-pq footer{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-style:normal;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:14px;font-weight:600;}
+.uplink-post aside.uplink-callout{background:#faf6ee;border:1px solid rgba(0,0,0,.08);border-left:3px solid #b8451e;padding:24px 28px;margin:2em 0;}
+.uplink-post aside.uplink-callout h4{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#b8451e;margin:0 0 12px;font-weight:700;}
+.uplink-post aside.uplink-callout ul{margin:0;padding-left:1.2em;}
+.uplink-post aside.uplink-callout li{font-size:16px;margin-bottom:8px;}
+.uplink-post .uplink-stats{display:flex;gap:0;border-top:1px solid rgba(0,0,0,.14);border-bottom:1px solid rgba(0,0,0,.14);padding:24px 0;margin:2.4em 0;text-align:center;}
+.uplink-post .uplink-stats .stat{flex:1;padding:0 12px;border-right:1px solid rgba(0,0,0,.08);}
+.uplink-post .uplink-stats .stat:last-child{border-right:none;}
+.uplink-post .uplink-stats .num{font-family:Georgia,serif;font-size:48px;line-height:1;color:#b8451e;letter-spacing:-.02em;}
+.uplink-post .uplink-stats .label{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:8px;font-weight:600;}
+@media (max-width:600px){.uplink-post .uplink-stats{flex-direction:column;gap:18px;}.uplink-post .uplink-stats .stat{border-right:none;border-bottom:1px solid rgba(0,0,0,.08);padding-bottom:18px;}.uplink-post .uplink-stats .stat:last-child{border-bottom:none;padding-bottom:0;}}
+</style>
+<article class="uplink-post">
+  <div class="uplink-meta"><span class="tag">AI &amp; Software</span> · 8 min read · June 18, 2026</div>
+  <p class="uplink-dek">Twenty-three tool calls per task, forty-minute sessions, and a deny-list that ended up longer than our style guide. This is what changed when we stopped treating AI coding tools as autocomplete and started treating them as junior engineers with commit access.</p>
+  <figure class="uplink-hero">
+    <img src="%%BLOG_IMG_BASE%%ai-agents-ran-our-sprint.jpg" alt="We let AI agents run our sprint for a month." />
+    <figcaption>Staging branch, first Monday of June — four agents, one whiteboard, no idea what would happen.</figcaption>
+  </figure>
+  <p>On the first Monday of June we gave four coding agents write access to a staging branch, handed them a backlog of forty-one tickets nobody had prioritized in two quarters, and told the team to go get coffee. Not because we were confident. Because the backlog was the kind that only grows — the migrations nobody wants to own, the test coverage everyone agrees is a problem in the abstract, the small refactors that never beat a customer-facing feature in planning. If the agents made a mess, we'd lose a morning. If they didn't, we'd learn something about how the next year of this team's work was going to look.</p>
+<p>Four weeks later the backlog was thirty-one tickets shorter, we had exactly zero production incidents traceable to an agent commit, and we had also written a deny-list longer than our actual engineering style guide. Here's what that month taught us.</p>
+<h2>The shift nobody warned us about</h2>
+<p>The obvious prediction — agents write code faster — was true and also the least interesting thing that happened. What we didn't expect was how much the <em>shape</em> of a sprint changed. A ticket used to move from "assigned" to "in review" in one jump. Now it moved from "assigned" through a loop: the agent picks up the ticket, works for anywhere from ten to forty minutes in a tool-call loop — reading the codebase, writing a failing test, fixing it, re-running the suite — and only then opens a draft PR with a written rationale. The engineer's job stopped being "write the code" and became "read the rationale, check the diff against it, and decide whether the reasoning holds." That's a genuinely different skill, and not everyone was equally good at it on day one.</p>
+<div class="uplink-stats"><div class="stat"><div class="num">31</div><div class="label">Backlog tickets closed in 4 weeks</div></div><div class="stat"><div class="num">23</div><div class="label">Avg. tool calls per agent task</div></div><div class="stat"><div class="num">0</div><div class="label">Production incidents from agent commits</div></div></div>
+<h2>What actually shipped</h2>
+<h3>1. The migration nobody wanted to own</h3>
+<p>We had a six-month-old ticket to move a legacy service off a deprecated internal auth library. It touched nineteen files and no single engineer wanted to spend a week on it for zero visible customer impact. An agent took four sessions across two days, and a senior engineer spent about ninety minutes total reviewing the diffs in chunks. It shipped with better test coverage than the code it replaced.</p>
+<h3>2. Test coverage that had been "next sprint" for a year</h3>
+<p>We pointed an agent at our three lowest-coverage modules with one instruction: don't change behavior, just characterize it. It wrote 340 new test cases over the month. About 15% of them caught genuine, previously-unknown edge-case bugs — nothing severe, but real. The rest were exactly what we asked for: a safety net that didn't exist before.</p>
+<h3>3. The PR nobody had time to write</h3>
+<p>Small ergonomic fixes — inconsistent error messages, a confusing config default, a missing loading state — are the first thing cut from every sprint because nothing breaks without them. They're also, unsurprisingly, exactly the kind of self-contained, low-ambiguity work an agent handles well unsupervised. We shipped nineteen of these in the month. Individually trivial. Together, a visibly less annoying product.</p>
+<blockquote class="uplink-pq">The agent's code was never the risk. The risk was an engineer approving a diff they hadn't actually understood, because the diff looked plausible and the sprint was behind.<footer>— From our retro notes, week two</footer></blockquote>
+<h2>What we still don't let it touch</h2>
+<p>None of these are technical limitations. The agents could do all of them. We decided they belong to a human, and a month in, we haven't reversed a single one of these calls.</p>
+<aside class="uplink-callout"><h4>The deny-list</h4><ul><li>Any schema migration that isn't purely additive.</li><li>Anything touching authentication, billing, or permission checks.</li><li>Any Terraform apply or infrastructure change, full stop.</li><li>Merges — an agent can open a PR, but a named human approves and merges every one.</li><li>Anything the agent itself flags as low-confidence. We take that flag seriously; ignoring it once was enough to teach us why.</li></ul></aside>
+<h2>The part that actually worried people, and why it settled down</h2>
+<p>The engineers were not worried about being replaced. They were worried about being turned into full-time reviewers, which sounded like a demotion. What actually happened is that review got faster and more interesting — because the agent's PR descriptions read like a colleague's, not a diff dump — and the time that used to go into writing the boring 80% of tickets went into designing the next quarter's architecture instead. Two engineers used the freed-up time to prototype a feature we'd wanted to build for a year and never had the bandwidth for. That's not nothing.</p>
+<p>We're not running a fully autonomous sprint again next month — the deny-list stays, the human-approves-every-merge rule stays, and we're not in a hurry to change either. But the backlog is thirty-one tickets shorter, and for the first time in a long while, nobody on the team is dreading the next planning meeting.</p>
+</article>
+HTML;
+
+	/* ══ POST 5 ══════════════════════════════════════════════════════ */
+	$post5_content_raw = <<<'HTML'
+<style>
+.uplink-post{font-family:Georgia,serif;color:#1a1714;max-width:760px;margin:0 auto;line-height:1.65;font-size:18px;}
+.uplink-post .uplink-meta{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;font-weight:600;margin-bottom:16px;}
+.uplink-post .uplink-meta .tag{color:#b8451e;}
+.uplink-post .uplink-dek{font-size:22px;line-height:1.4;color:#3d3631;font-style:italic;margin:0 0 28px;}
+.uplink-post figure.uplink-hero{margin:0 0 36px;}
+.uplink-post figure.uplink-hero img{width:100%;height:auto;display:block;}
+.uplink-post figure.uplink-hero figcaption{font-size:14px;color:#7a6f63;font-style:italic;text-align:center;margin-top:10px;}
+.uplink-post h2{font-family:Georgia,serif;font-weight:400;font-size:32px;line-height:1.1;margin:2em 0 .5em;letter-spacing:-.02em;}
+.uplink-post h2 em{color:#b8451e;font-style:italic;}
+.uplink-post h3{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#7a6f63;margin:2em 0 .4em;font-weight:600;}
+.uplink-post p{margin:0 0 1.2em;}
+.uplink-post ul{padding-left:1.4em;margin:1.2em 0;}
+.uplink-post ul li{margin-bottom:.5em;}
+.uplink-post ul li::marker{color:#b8451e;}
+.uplink-post blockquote.uplink-pq{margin:2em 0;padding:0 0 0 24px;border-left:3px solid #b8451e;font-family:Georgia,serif;font-style:italic;font-size:26px;line-height:1.25;color:#1a1714;}
+.uplink-post blockquote.uplink-pq footer{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-style:normal;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:14px;font-weight:600;}
+.uplink-post aside.uplink-callout{background:#faf6ee;border:1px solid rgba(0,0,0,.08);border-left:3px solid #b8451e;padding:24px 28px;margin:2em 0;}
+.uplink-post aside.uplink-callout h4{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#b8451e;margin:0 0 12px;font-weight:700;}
+.uplink-post aside.uplink-callout ul{margin:0;padding-left:1.2em;}
+.uplink-post aside.uplink-callout li{font-size:16px;margin-bottom:8px;}
+.uplink-post .uplink-stats{display:flex;gap:0;border-top:1px solid rgba(0,0,0,.14);border-bottom:1px solid rgba(0,0,0,.14);padding:24px 0;margin:2.4em 0;text-align:center;}
+.uplink-post .uplink-stats .stat{flex:1;padding:0 12px;border-right:1px solid rgba(0,0,0,.08);}
+.uplink-post .uplink-stats .stat:last-child{border-right:none;}
+.uplink-post .uplink-stats .num{font-family:Georgia,serif;font-size:48px;line-height:1;color:#b8451e;letter-spacing:-.02em;}
+.uplink-post .uplink-stats .label{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:8px;font-weight:600;}
+@media (max-width:600px){.uplink-post .uplink-stats{flex-direction:column;gap:18px;}.uplink-post .uplink-stats .stat{border-right:none;border-bottom:1px solid rgba(0,0,0,.08);padding-bottom:18px;}.uplink-post .uplink-stats .stat:last-child{border-bottom:none;padding-bottom:0;}}
+</style>
+<article class="uplink-post">
+  <div class="uplink-meta"><span class="tag">Identity &amp; Access</span> · 7 min read · July 2, 2026</div>
+  <p class="uplink-dek">Passwords were never the thing our security team lost sleep over — breach insurance and MFA covered most of that risk. They were the thing our help desk lived with, one reset ticket at a time. Here's how 1,400 employees ended up on passkeys without a single mandatory training session.</p>
+  <figure class="uplink-hero">
+    <img src="%%BLOG_IMG_BASE%%we-killed-the-password.jpg" alt="We killed the password. It took eighteen months." />
+    <figcaption>The most-clicked button in the new login flow isn't "sign in." It's "use a different method" — and that's fine.</figcaption>
+  </figure>
+  <p>The number that started this project wasn't a breach. It was 412 — the average number of password-reset tickets our help desk closed every month, most of them between 8 and 9 a.m. on a Monday. Multiply that by an average handle time of six minutes and you get a team that was spending roughly the equivalent of one full-time engineer, every month, typing "click the link we just emailed you" into a chat window. That's the number that got budget approved. The phishing statistics got the executives' attention, but the reset-ticket number is what got the project prioritized over three other things competing for the same headcount.</p>
+<h2>Why passwords were the wrong problem to keep solving</h2>
+<p>We had MFA. We had a password manager mandate. We had rotation policies nobody liked and phishing-awareness training people mostly forgot by lunch. None of it touched the actual failure mode, which wasn't a sophisticated attack — it was an exhausted employee, at the end of a long week, typing their password into a login page that looked close enough to the real one. Passwords are phishable by design. No amount of complexity or rotation changes that; it just changes how annoying the phishable thing is to use.</p>
+<div class="uplink-stats"><div class="stat"><div class="num">91%</div><div class="label">Passkey login success rate</div></div><div class="stat"><div class="num">79%</div><div class="label">Drop in reset tickets, 6 months post-rollout</div></div><div class="stat"><div class="num">0</div><div class="label">Phishing-credential incidents since cutover</div></div></div>
+<h2>The rollout, in three phases</h2>
+<h3>Phase 1 — IT team only, six weeks</h3>
+<p>We didn't announce anything company-wide. IT and platform engineering — forty people who'd tolerate rough edges and tell us about them directly — moved to passkeys first, password still available as fallback. This surfaced the two problems that would have generated the most help-desk tickets if we'd skipped straight to a full launch: a shared kiosk workflow that assumed a typed password, and a small number of managed devices without a usable platform authenticator. Both got fixed quietly, before anyone outside IT noticed.</p>
+<h3>Phase 2 — opt-in, company-wide, twelve weeks</h3>
+<p>We turned on passkey enrollment for everyone and made it the recommended path in every login prompt, but changed nothing about the password option. Adoption climbed steadily without a single mandatory session — we found that people switched fastest right after their own reset-ticket experience, so we added a one-line nudge to the password-reset confirmation email: "tired of this? set up a passkey in under a minute." That single email line drove more enrollments than the launch announcement did.</p>
+<h3>Phase 3 — default-on, password de-prioritized</h3>
+<p>At the six-month mark, we flipped the default: new logins prompt for a passkey first, and reaching the password field takes an extra click most people never bothered to find. We didn't remove passwords outright — see below — but we stopped treating them as the primary path.</p>
+<blockquote class="uplink-pq">We didn't sell people on security. We sold them on never typing a password on a Monday morning again. That pitch worked in a way "protect the company" never does.<footer>— From our internal rollout retro</footer></blockquote>
+<h2>Where we deliberately kept passwords</h2>
+<p>Full elimination was never the goal, and we're suspicious of anyone who claims they're fully passwordless. Some things still need a break-glass path.</p>
+<aside class="uplink-callout"><h4>Where passwords still exist, on purpose</h4><ul><li>Break-glass admin accounts, stored offline, used only when identity infrastructure itself is down.</li><li>One legacy vendor portal that doesn't support WebAuthn and isn't worth the integration effort for its usage volume.</li><li>Account recovery, as a deliberately slower, more heavily verified fallback — not a shortcut.</li></ul></aside>
+<h2>What surprised us</h2>
+<p>The resistance we braced for — "this feels less secure, I can't see a password" — barely showed up. What people actually complained about was device-switching: a passkey tied to a work laptop didn't automatically help on a personal phone used for occasional approvals, and syncing behavior across platform ecosystems wasn't as seamless as the marketing suggested. We solved most of it with clearer guidance, not more technology. The lesson we keep repeating to other teams considering this: the security case for passkeys is real, but the adoption case is about deleting a chore from someone's Monday. Lead with that, and the security follows on its own.</p>
+</article>
+HTML;
+
+	/* ══ POST 6 ══════════════════════════════════════════════════════ */
+	$post6_content_raw = <<<'HTML'
+<style>
+.uplink-post{font-family:Georgia,serif;color:#1a1714;max-width:760px;margin:0 auto;line-height:1.65;font-size:18px;}
+.uplink-post .uplink-meta{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;font-weight:600;margin-bottom:16px;}
+.uplink-post .uplink-meta .tag{color:#b8451e;}
+.uplink-post .uplink-dek{font-size:22px;line-height:1.4;color:#3d3631;font-style:italic;margin:0 0 28px;}
+.uplink-post figure.uplink-hero{margin:0 0 36px;}
+.uplink-post figure.uplink-hero img{width:100%;height:auto;display:block;}
+.uplink-post figure.uplink-hero figcaption{font-size:14px;color:#7a6f63;font-style:italic;text-align:center;margin-top:10px;}
+.uplink-post h2{font-family:Georgia,serif;font-weight:400;font-size:32px;line-height:1.1;margin:2em 0 .5em;letter-spacing:-.02em;}
+.uplink-post h2 em{color:#b8451e;font-style:italic;}
+.uplink-post h3{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#7a6f63;margin:2em 0 .4em;font-weight:600;}
+.uplink-post p{margin:0 0 1.2em;}
+.uplink-post ul{padding-left:1.4em;margin:1.2em 0;}
+.uplink-post ul li{margin-bottom:.5em;}
+.uplink-post ul li::marker{color:#b8451e;}
+.uplink-post blockquote.uplink-pq{margin:2em 0;padding:0 0 0 24px;border-left:3px solid #b8451e;font-family:Georgia,serif;font-style:italic;font-size:26px;line-height:1.25;color:#1a1714;}
+.uplink-post blockquote.uplink-pq footer{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-style:normal;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:14px;font-weight:600;}
+.uplink-post aside.uplink-callout{background:#faf6ee;border:1px solid rgba(0,0,0,.08);border-left:3px solid #b8451e;padding:24px 28px;margin:2em 0;}
+.uplink-post aside.uplink-callout h4{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#b8451e;margin:0 0 12px;font-weight:700;}
+.uplink-post aside.uplink-callout ul{margin:0;padding-left:1.2em;}
+.uplink-post aside.uplink-callout li{font-size:16px;margin-bottom:8px;}
+.uplink-post .uplink-stats{display:flex;gap:0;border-top:1px solid rgba(0,0,0,.14);border-bottom:1px solid rgba(0,0,0,.14);padding:24px 0;margin:2.4em 0;text-align:center;}
+.uplink-post .uplink-stats .stat{flex:1;padding:0 12px;border-right:1px solid rgba(0,0,0,.08);}
+.uplink-post .uplink-stats .stat:last-child{border-right:none;}
+.uplink-post .uplink-stats .num{font-family:Georgia,serif;font-size:48px;line-height:1;color:#b8451e;letter-spacing:-.02em;}
+.uplink-post .uplink-stats .label{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7a6f63;margin-top:8px;font-weight:600;}
+@media (max-width:600px){.uplink-post .uplink-stats{flex-direction:column;gap:18px;}.uplink-post .uplink-stats .stat{border-right:none;border-bottom:1px solid rgba(0,0,0,.08);padding-bottom:18px;}.uplink-post .uplink-stats .stat:last-child{border-bottom:none;padding-bottom:0;}}
+</style>
+<article class="uplink-post">
+  <div class="uplink-meta"><span class="tag">Security</span> · 8 min read · July 21, 2026</div>
+  <p class="uplink-dek">The gang didn't lock a single file. They didn't need to — they showed us a folder listing from our own file server and gave us ninety-six hours before it went up on a leak site. No ransomware. Just the threat of one, aimed precisely.</p>
+  <figure class="uplink-hero">
+    <img src="%%BLOG_IMG_BASE%%ransomware-stopped-encrypting.jpg" alt="Ransomware stopped encrypting. That's what makes it scarier." />
+    <figcaption>Nothing on this server was ever encrypted. That was the whole point.</figcaption>
+  </figure>
+  <p>The email arrived at 6:14 a.m. on a Tuesday, addressed to three people whose names weren't public anywhere convenient, with a zip file attached. Inside were four documents pulled from our finance share, a screenshot of a folder tree with roughly nine thousand files, and a countdown: ninety-six hours before "a sample" went to a journalist and the rest went up for anyone to download. No ransom note demanding we pay to get files back, because nothing had been taken away from us. Everything still worked. That was the problem.</p>
+<p>We spent five years building backup and recovery discipline around the assumption that the attack we needed to survive was encryption. Restore from backup, eat the downtime, move on. This wasn't that attack, and our runbook — genuinely good at handling the scenario it was written for — had almost nothing to say about a threat that never touched availability at all.</p>
+<h2>The economics that got us here</h2>
+<p>Encryption was never really the point of ransomware; it was the leverage mechanism available when data theft alone wasn't reliably profitable. That's changed. Ransomware-as-a-service has pushed the technical bar for running an extortion operation close to zero, and the group that hit us wasn't the operator who built the tooling — they were an affiliate who rented access to it, following a fairly standard playbook. Encrypting a network draws attention fast: backups get isolated, IT gets paged, incident response engages within the hour. Quietly exfiltrating a few gigabytes of the right documents and threatening disclosure draws none of that — until the ninety-six-hour clock is already running.</p>
+<div class="uplink-stats"><div class="stat"><div class="num">96 hrs</div><div class="label">Disclosure deadline given</div></div><div class="stat"><div class="num">0</div><div class="label">Files encrypted</div></div><div class="stat"><div class="num">$0</div><div class="label">Paid</div></div></div>
+<h2>What we did in the first 96 hours</h2>
+<h3>Hour 0-4: confirm before you panic</h3>
+<p>The first job wasn't containment, it was verification — was this real, and was the sample they showed us actually current and actually ours? Two engineers worked backward from the screenshot's file paths and modification timestamps while legal and comms were looped in simultaneously, not sequentially. Fear of a leak is not a reason to skip confirming the leak is real; several extortion attempts are pure bluff, and treating a bluff as a confirmed breach wastes the exact hours you need most.</p>
+<h3>Hour 4-24: scope the exposure, not the network</h3>
+<p>Because nothing was encrypted, there was no "restore and move on" step. The only question that mattered was what, specifically, had left the building. We rebuilt the access logs for the share in question and found the actual entry point: a contractor account with broader read access than their role required, active for eleven months past their engagement's end date. That account should have been deprovisioned automatically and wasn't, because our offboarding process depended on a manual ticket that nobody had filed.</p>
+<h3>Hour 24-96: decide, communicate, don't pay</h3>
+<p>We didn't pay, and we'd make the same call again — payment doesn't reliably prevent disclosure, and it directly funds the next attempt against someone else. We disclosed proactively to the affected parties inside the deadline rather than waiting to see if the threat was real, which cost us an uncomfortable few days and saved us a much worse story a month later, when it turned out the group posted stolen data from non-paying targets regardless.</p>
+<blockquote class="uplink-pq">We had a backup strategy that would have survived encryption perfectly. We didn't have a strategy for the version of this attack that skips encryption entirely, because we'd spent five years preparing for the wrong ending.<footer>— From our incident post-mortem</footer></blockquote>
+<h2>What changed in our playbook</h2>
+<aside class="uplink-callout"><h4>Our updated playbook for encryptionless extortion</h4><ul><li>Access reviews are now automated and tied to HR offboarding, not a manual ticket — the gap that let this happen can't recur the same way.</li><li>Data classification got prioritized over availability planning for the first time; we now know which shares are "must never leak" versus "inconvenient if leaked."</li><li>Our incident runbook has a dedicated branch for exfiltration-without-encryption, with legal and comms engaged from hour zero, not after technical confirmation.</li><li>We assume every extortion threat could be a bluff and every bluff could be real, and verify before either panicking or dismissing it.</li></ul></aside>
+<h2>The uncomfortable part</h2>
+<p>Nine thousand files sounds enormous until you actually walk through them and realize most were routine, and the handful that mattered were the reason the deadline felt so sharp. Ransomware without encryption is a smaller technical event and a much bigger judgment call, decided under a clock someone else set. The backups were never going to save us this time. The access review that didn't happen eleven months earlier is the thing that would have.</p>
+</article>
+HTML;
+
+	$post4_content = str_replace( '%%BLOG_IMG_BASE%%', $img_base, $post4_content_raw );
+	$post5_content = str_replace( '%%BLOG_IMG_BASE%%', $img_base, $post5_content_raw );
+	$post6_content = str_replace( '%%BLOG_IMG_BASE%%', $img_base, $post6_content_raw );
+
+	/* ══ build post list ══════════════════════════════════════════════ */
+	$posts = [
+		[
+			'title'    => "We let AI agents run our sprint for a month. Here's what shipped.",
+			'slug'     => 'ai-agents-ran-our-sprint',
+			'excerpt'  => "Twenty-three tool calls per task, forty-minute sessions, and a deny-list that ended up longer than our style guide. What changed when we stopped treating AI coding tools as autocomplete.",
+			'date'     => '2026-06-18 09:00:00',
+			'cat_name' => 'AI & Software',
+			'cat_slug' => 'ai-software',
+			'cover'    => $img_base . 'ai-agents-ran-our-sprint.jpg',
+			'content'  => $post4_content,
+		],
+		[
+			'title'    => 'We killed the password. It took eighteen months and forty thousand logins.',
+			'slug'     => 'we-killed-the-password',
+			'excerpt'  => "Passwords were never what our security team lost sleep over — they were what our help desk lived with. How 1,400 employees ended up on passkeys without a single mandatory training session.",
+			'date'     => '2026-07-02 09:00:00',
+			'cat_name' => 'Identity & Access',
+			'cat_slug' => 'identity-access',
+			'cover'    => $img_base . 'we-killed-the-password.jpg',
+			'content'  => $post5_content,
+		],
+		[
+			'title'    => "Ransomware stopped encrypting. That's what makes it scarier.",
+			'slug'     => 'ransomware-stopped-encrypting',
+			'excerpt'  => "The gang didn't lock a single file. They didn't need to — they showed us a folder listing and gave us ninety-six hours. No ransomware. Just the threat of one, aimed precisely.",
+			'date'     => '2026-07-21 09:00:00',
+			'cat_name' => 'Security',
+			'cat_slug' => 'security',
+			'cover'    => $img_base . 'ransomware-stopped-encrypting.jpg',
+			'content'  => $post6_content,
+		],
+	];
+
+	foreach ( $posts as $pd ) {
+		if ( get_page_by_path( $pd['slug'], OBJECT, 'post' ) ) {
+			continue;
+		}
+
+		$cat = get_term_by( 'slug', $pd['cat_slug'], 'category' );
+		if ( ! $cat ) {
+			$ins    = wp_insert_term( $pd['cat_name'], 'category', [ 'slug' => $pd['cat_slug'] ] );
+			$cat_id = is_wp_error( $ins ) ? 0 : (int) $ins['term_id'];
+		} else {
+			$cat_id = (int) $cat->term_id;
+		}
+
+		$args = [
+			'post_title'    => $pd['title'],
+			'post_name'     => $pd['slug'],
+			'post_excerpt'  => $pd['excerpt'],
+			'post_content'  => $pd['content'],
+			'post_status'   => 'publish',
+			'post_type'     => 'post',
+			'post_date'     => $pd['date'],
+			'meta_input'    => [ '_syseze_cover_url' => $pd['cover'] ],
+		];
+		if ( $cat_id ) {
+			$args['post_category'] = [ $cat_id ];
+		}
+
+		wp_insert_post( $args );
+	}
+
+	update_option( 'syseze_blog_seeded_v2', '1' );
+}
+add_action( 'init', 'syseze_seed_blog_posts_v2', 103 );
