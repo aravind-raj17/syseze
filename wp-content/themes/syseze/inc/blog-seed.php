@@ -586,7 +586,6 @@ function syseze_seed_blog_posts_v2() {
 		return;
 	}
 
-	require_once ABSPATH . 'wp-admin/includes/kses.php';
 	kses_remove_filters();
 
 	foreach ( syseze_build_blog_posts_v2_data() as $pd ) {
@@ -632,7 +631,6 @@ function syseze_repair_blog_posts_v2_kses() {
 		return;
 	}
 
-	require_once ABSPATH . 'wp-admin/includes/kses.php';
 	kses_remove_filters();
 
 	foreach ( syseze_build_blog_posts_v2_data() as $pd ) {
