@@ -203,7 +203,70 @@ body {
   animation: slide-in-right 0.25s ease-out both;
 }
 
+
+/* Asset Inventory auth backdrop: blueprint grid, teal glow, scanning beam. */
+.inv-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 15% 10%, #0b3b3f 0%, #06222a 45%, #03141b 100%);
+}
+.inv-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(45, 212, 191, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 212, 191, 0.14) 1px, transparent 1px),
+    linear-gradient(rgba(45, 212, 191, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 212, 191, 0.05) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 16px 16px, 16px 16px;
+  mask-image: radial-gradient(ellipse at 35% 45%, black 30%, transparent 80%);
+}
+.inv-glow {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: 0.45;
+  animation: cyber-pulse 9s ease-in-out infinite;
+}
+.inv-glow--teal { top: -12%; left: -6%; width: 32rem; height: 32rem; background: #0d9488; }
+.inv-glow--emerald { bottom: -18%; right: -10%; width: 36rem; height: 36rem; background: #059669; animation-delay: 3s; }
+.inv-glow--cyan { top: 40%; left: 40%; width: 18rem; height: 18rem; background: #0891b2; opacity: 0.25; animation-delay: 5s; }
+
+.inv-wall { position: relative; overflow: hidden; }
+.inv-wall::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 30%;
+  background: linear-gradient(180deg, transparent, rgba(45, 212, 191, 0.18) 85%, rgba(94, 234, 212, 0.7) 100%);
+  border-bottom: 1px solid rgba(94, 234, 212, 0.8);
+  animation: inv-scan 4.5s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  pointer-events: none;
+}
+@keyframes inv-scan {
+  0% { transform: translateY(-110%); }
+  100% { transform: translateY(360%); }
+}
+.inv-dot { animation: inv-blink 2.4s ease-in-out infinite; }
+@keyframes inv-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.inv-tag { animation: inv-float 7s ease-in-out infinite; }
+@keyframes inv-float {
+  0%, 100% { transform: rotate(-4deg) translateY(0); }
+  50% { transform: rotate(-3deg) translateY(-8px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .inv-glow,
+  .inv-wall::after,
+  .inv-dot,
+  .inv-tag,
   .cyber-backdrop::before,
   .cyber-glow,
   .animate-fade-up,

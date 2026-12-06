@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import AuthLayout, { AuthField, authButton, authInput } from './AuthLayout';
+import { SITE, ticketingUrl } from '../lib/sites';
+
+const IS_ASSETS = SITE === 'assets';
 import PasswordInput from './PasswordInput';
 
 export function friendlyAuthError(code) {
@@ -61,9 +64,9 @@ export default function Login() {
     <AuthLayout>
       <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
         <div>
-          <p className="text-xs font-semibold tracking-[0.14em] text-pink-300 uppercase">Welcome back</p>
-          <h2 className="mt-1 text-2xl font-semibold text-white">Sign in to your account</h2>
-          <p className="mt-1 text-sm text-slate-400">Use the email and password you registered with.</p>
+          <p className={`text-xs font-semibold tracking-[0.14em] uppercase ${IS_ASSETS ? 'text-teal-300' : 'text-pink-300'}`}>{IS_ASSETS ? 'IT staff access' : 'Welcome back'}</p>
+          <h2 className="mt-1 text-2xl font-semibold text-white">{IS_ASSETS ? 'Sign in to Asset Inventory' : 'Sign in to your account'}</h2>
+          <p className="mt-1 text-sm text-slate-400">{IS_ASSETS ? 'Use your SysEze staff email and password.' : 'Use the email and password you registered with.'}</p>
         </div>
 
         <AuthField label="Email">
@@ -80,7 +83,7 @@ export default function Login() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-sm font-medium text-slate-300">
             <label htmlFor="login-password">Password</label>
-            <Link to="/forgot-password" className="text-xs font-medium text-brand-400 hover:text-brand-300">Forgot password?</Link>
+            <Link to="/forgot-password" className={`text-xs font-medium ${IS_ASSETS ? 'text-teal-300 hover:text-teal-200' : 'text-brand-400 hover:text-brand-300'}`}>Forgot password?</Link>
           </div>
           <PasswordInput id="login-password" value={password} onChange={(e) => setPassword(e.target.value)} className={authInput} />
         </div>
@@ -96,9 +99,16 @@ export default function Login() {
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
 
-        <p className="text-center text-xs text-slate-500">
-          New here? Ask your IT administrator for your company&rsquo;s registration link.
-        </p>
+        {IS_ASSETS ? (
+          <p className="text-center text-xs text-slate-500">
+            Need IT help?{' '}
+            <a href={ticketingUrl('/login')} className="font-medium text-teal-300 hover:text-teal-200">Raise a request on the Service Desk &rarr;</a>
+          </p>
+        ) : (
+          <p className="text-center text-xs text-slate-500">
+            New here? Ask your IT administrator for your company&rsquo;s registration link.
+          </p>
+        )}
       </form>
     </AuthLayout>
   );

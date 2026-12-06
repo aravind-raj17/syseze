@@ -1,5 +1,9 @@
 import Logo from '../components/Logo';
 import Icon from '../components/ui/Icon';
+import { SITE } from '../lib/sites';
+import AssetsAuthLayout from './AssetsAuthLayout';
+
+const IS_ASSETS = SITE === 'assets';
 
 const POINTS = [
   { icon: 'ticket', title: 'Raise a request in seconds', body: 'Tell us what is wrong and it goes straight to your IT technician.' },
@@ -10,6 +14,7 @@ const POINTS = [
 // Split-screen auth layout: brand story on the left (desktop), form card on
 // the right. Used by sign-in, registration, password and approval pages.
 export default function AuthLayout({ children, eyebrow = 'IT Service Portal' }) {
+  if (IS_ASSETS) return <AssetsAuthLayout>{children}</AssetsAuthLayout>;
   return (
     <div className="relative flex min-h-screen overflow-hidden">
       <div className="cyber-backdrop">
@@ -77,8 +82,10 @@ export function AuthField({ label, children, hint }) {
   );
 }
 
-export const authInput =
-  'w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-500/25';
+export const authInput = IS_ASSETS
+  ? 'w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-teal-400 focus:ring-4 focus:ring-teal-500/25'
+  : 'w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-brand-400 focus:ring-4 focus:ring-brand-500/25';
 
-export const authButton =
-  'w-full rounded-lg bg-linear-to-r from-accent-600 via-fuchsia-600 to-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/40 transition hover:brightness-110 disabled:opacity-60';
+export const authButton = IS_ASSETS
+  ? 'w-full rounded-lg bg-linear-to-r from-teal-500 via-emerald-500 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-teal-900/40 transition hover:brightness-110 disabled:opacity-60'
+  : 'w-full rounded-lg bg-linear-to-r from-accent-600 via-fuchsia-600 to-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/40 transition hover:brightness-110 disabled:opacity-60';
