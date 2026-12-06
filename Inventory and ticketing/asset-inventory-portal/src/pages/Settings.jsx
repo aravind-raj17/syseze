@@ -7,6 +7,7 @@ import { apiHealth } from '../lib/api';
 import { CURRENCIES } from '../ticketConstants';
 import Icon from '../components/ui/Icon';
 import EmailTicketsSettings from '../components/EmailTicketsSettings';
+import ResetTicketsSection from '../components/ResetTicketsSection';
 import { useToast } from '../components/ui/Toast';
 
 function StatusRow({ ok, label, help }) {
@@ -102,6 +103,8 @@ export default function Settings() {
       </section>
 
       {isAdmin && <EmailTicketsSettings settings={settings} loading={loading} me={me} />}
+
+      {isAdmin && <ResetTicketsSection />}
 
       <section className="card p-6">
         <h2 className="font-semibold text-slate-900 dark:text-white">Email &amp; server features</h2>

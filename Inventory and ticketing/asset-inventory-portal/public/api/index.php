@@ -1463,6 +1463,36 @@ switch ($action) {
     }
 
     // ---------------------------------------------------------- log_signin
+    // ---------------------------------------- reset_tickets (admin, one-time)
+    // Go-live clean-up: deletes every ticket with its replies/history and
+    // approvals, and resets the per-company counters so numbering starts
+    // again at 001. Admin only, and the admin must type RESET.
+    case 'reset_tickets': {
+        if (!$callerIsAdmin) {
+            fail('Access denied.', 403);
+        }
+        if (($body['confirm'] ?? '') !== 'RESET') {
+            fail('Type RESET to confirm.');
+        }
+        @set_time_limit(600);
+        $deleted = [];
+        try {
+            foreach (['ticketComments', 'approvals', 'approvalKeys', 'tickets', 'counters'] as $col) {
+                $deleted[$col] = 0;
+                foreach ($fb->listDocs($col) as $d) {
+                    $fb->deleteDoc($col, (string) $d['id']);
+                    $deleted[$col]++;
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[portal-api] reset_tickets: ' . $e->getMessage());
+            $audit('tickets.reset_partial', $callerEmail, $deleted);
+            fail('The reset stopped part-way. Run it again to finish.', 500);
+        }
+        $audit('tickets.reset', $callerEmail, $deleted);
+        respond(['ok' => true, 'deleted' => $deleted]);
+    }
+
     // ------------------------------------------------- inbox_status (admin)
     case 'inbox_status': {
         if (!$callerIsAdmin) {
