@@ -47,6 +47,8 @@ function fail(string $message, int $status = 400): never
 }
 
 const STAFF_ROLES = ['admin', 'agent', 'standard', 'helpdesk'];
+/** Company people who use the Service Desk (managers are client users too). */
+const COMPANY_ROLES = ['client', 'manager'];
 
 function ticketRef(string $id): string
 {
@@ -305,7 +307,7 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
     }
     // Tell the person who raised the ticket.
     $reqUser = !empty($ticket['requesterUid']) ? $fb->getDoc('users', (string) $ticket['requesterUid']) : null;
-    if ($ticket && $reqUser && ($reqUser['role'] ?? '') === 'client' && ($reqUser['active'] ?? true) !== false) {
+    if ($ticket && $reqUser && in_array($reqUser['role'] ?? '', COMPANY_ROLES, true) && ($reqUser['active'] ?? true) !== false) {
         $reqEmail = strtolower((string) ($ticket['requester'] ?? $reqUser['email'] ?? ''));
         $reqName = (string) (($ticket['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
         $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Rejected: ' . ($a['ticketTitle'] ?? '')), Mail::render([
@@ -330,6 +332,39 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
 // work that is already due, so it is safe to leave unauthenticated:
 //   * "How did we do?" email one day after a ticket is closed as Completed
 //     or Workaround provided (once per closure, never if already rated).
+// Sign-in log (admins only; kept 30 days). The IP comes from the server
+// connection, the site from the request's Origin; never from the body.
+$signinSite = function () use ($origin): string {
+    $h = (string) parse_url($origin, PHP_URL_HOST);
+    return str_starts_with($h, 'tickets.') ? 'Service Desk' : (str_starts_with($h, 'assets.') ? 'Asset Inventory' : ($h !== '' ? $h : 'Unknown'));
+};
+$logSignin = function (array $fields) use ($fb, $ip, $signinSite): void {
+    try {
+        $fb->addDoc('signInLogs', array_merge([
+            'ip' => $ip,
+            'userAgent' => mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
+            'site' => $signinSite(),
+            'at' => Firebase::now(),
+            'expireAt' => Firebase::now()->modify('+30 days'),
+        ], $fields));
+    } catch (Throwable $e) {
+        error_log('[portal-api] signin log failed: ' . $e->getMessage());
+    }
+};
+
+// Failed sign-in attempt (the browser reports it; Firebase checked the
+// password). Rate-limited per IP so it can't be used to flood the log.
+if ($action === 'log_signin_failed') {
+    if (RateLimit::hit('signin_fail', $ip, 30, 3600)) {
+        $email = strtolower(mb_substr(trim((string) ($body['email'] ?? '')), 0, 200));
+        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $u = $findUserByEmail($email);
+            $logSignin(['outcome' => 'failed', 'email' => $email, 'name' => (string) ($u['name'] ?? ''), 'role' => (string) ($u['role'] ?? ''), 'uid' => (string) ($u['id'] ?? '')]);
+        }
+    }
+    respond(['ok' => true]);
+}
+
 if ($action === 'scheduled_jobs') {
     if (!RateLimit::hit('jobs', 'global', 20, 3600)) {
         respond(['ok' => true, 'skipped' => 'rate']);
@@ -364,7 +399,7 @@ if ($action === 'scheduled_jobs') {
             $checked++;
             $requester = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
             $fb->patchDoc('tickets', $t['id'], ['feedbackRequestedAt' => Firebase::now()]);
-            if (!$requester || ($requester['role'] ?? '') !== 'client' || ($requester['active'] ?? true) === false) {
+            if (!$requester || !in_array($requester['role'] ?? '', COMPANY_ROLES, true) || ($requester['active'] ?? true) === false) {
                 continue;
             }
             $ref = (string) (($t['ref'] ?? '') ?: ticketRef($t['id']));
@@ -388,7 +423,17 @@ if ($action === 'scheduled_jobs') {
         error_log('[portal-api] scheduled_jobs: ' . $e->getMessage());
         respond(['ok' => false, 'error' => 'Job failed.'], 500);
     }
-    respond(['ok' => true, 'numbered' => $numbered, 'feedbackDue' => $checked, 'feedbackSent' => $sent]);
+    // Sign-in logs are kept for 30 days.
+    $purged = 0;
+    try {
+        foreach ($fb->olderThan('signInLogs', 'at', Firebase::now()->modify('-30 days'), 400) as $id) {
+            $fb->deleteDoc('signInLogs', $id);
+            $purged++;
+        }
+    } catch (Throwable $e) {
+        error_log('[portal-api] signin purge: ' . $e->getMessage());
+    }
+    respond(['ok' => true, 'numbered' => $numbered, 'feedbackDue' => $checked, 'feedbackSent' => $sent, 'signinLogsPurged' => $purged]);
 }
 
 if ($action === 'password_reset') {
@@ -557,7 +602,7 @@ switch ($action) {
         $assigneeEmail = strtolower((string) ($t['assignedTo'] ?? ''));
         $assignee = $assigneeEmail ? $findUserByEmail($assigneeEmail) : null;
         $requesterUser = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
-        $requesterIsClient = $requesterUser && ($requesterUser['role'] ?? '') === 'client' && ($requesterUser['active'] ?? true) !== false;
+        $requesterIsClient = $requesterUser && in_array($requesterUser['role'] ?? '', COMPANY_ROLES, true) && ($requesterUser['active'] ?? true) !== false;
         $sent = 0;
 
         $ticketRows = [
@@ -788,7 +833,7 @@ switch ($action) {
         if ($firstSend) {
             $t = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
             $reqUser = $t && !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
-            if ($reqUser && ($reqUser['role'] ?? '') === 'client' && ($reqUser['active'] ?? true) !== false) {
+            if ($reqUser && in_array($reqUser['role'] ?? '', COMPANY_ROLES, true) && ($reqUser['active'] ?? true) !== false) {
                 $reqEmail = strtolower((string) ($t['requester'] ?? $reqUser['email'] ?? ''));
                 $reqName = (string) (($t['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
                 $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] Waiting for approval', Mail::render([
@@ -816,7 +861,7 @@ switch ($action) {
             fail('User not found.', 404);
         }
         // Technicians/helpdesk may only reset client users; admins anyone.
-        if (!$callerIsAdmin && ($target['role'] ?? '') !== 'client') {
+        if (!$callerIsAdmin && !in_array($target['role'] ?? '', COMPANY_ROLES, true)) {
             fail('Only an administrator can reset a staff password.', 403);
         }
         $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -948,6 +993,143 @@ switch ($action) {
         }
         $audit($disabled ? 'user.login_disabled' : 'user.login_enabled', $callerEmail, ['uid' => $uid]);
         respond(['ok' => true]);
+    }
+
+    // ---------------------------------------------------------- log_signin
+    case 'log_signin': {
+        $logSignin(['outcome' => 'success', 'uid' => $callerUid, 'email' => $callerEmail, 'name' => (string) ($caller['name'] ?? ''), 'role' => (string) ($caller['role'] ?? '')]);
+        respond(['ok' => true]);
+    }
+
+    // ===================================================== asset documents
+    // Files (onboarding forms, signed sheets, photos…) attached to an asset.
+    // Stored on this server outside the web root (private config folder,
+    // deny-all); metadata in assetDocuments. Technicians/admins upload; the
+    // company's managers can view/download; only an admin or the uploader
+    // can delete. Files are only ever served through this API.
+    case 'asset_doc_upload':
+    case 'asset_doc_download':
+    case 'asset_doc_delete': {
+        $role = (string) ($caller['role'] ?? '');
+        $canInv = in_array($role, ['admin', 'agent', 'standard'], true);
+        $docTypes = [
+            'pdf' => 'application/pdf',
+            'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'heic' => 'image/heic',
+            'doc' => 'application/msword',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'xls' => 'application/vnd.ms-excel',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'csv' => 'text/csv', 'txt' => 'text/plain',
+        ];
+        $base = (string) (Config::env('ASSET_FILES_DIR', '') ?: (Config::dir() ? Config::dir() . '/asset-files' : ''));
+        if ($base === '' || !class_exists('finfo')) {
+            fail('File storage is not available on the server.', 503);
+        }
+        $pathFor = fn (string $id) => $base . '/' . $id . '.bin';
+
+        if ($action === 'asset_doc_upload') {
+            if (!$canInv) {
+                fail('Access denied.', 403);
+            }
+            if (!RateLimit::hit('doc_upload', $callerUid, 60, 3600)) {
+                fail('Too many uploads. Please try again later.', 429);
+            }
+            $assetId = mb_substr(trim((string) ($_POST['assetId'] ?? '')), 0, 60);
+            $asset = $assetId !== '' ? $fb->getDoc('assets', $assetId) : null;
+            if (!$asset) {
+                fail('Asset not found.', 404);
+            }
+            $f = $_FILES['file'] ?? null;
+            if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string) $f['tmp_name'])) {
+                fail(($f['error'] ?? 0) === UPLOAD_ERR_INI_SIZE || ($f['error'] ?? 0) === UPLOAD_ERR_FORM_SIZE ? 'That file is too large.' : 'The file did not arrive. Please try again.');
+            }
+            if ((int) $f['size'] > 20 * 1024 * 1024) {
+                fail('Files can be up to 20 MB.');
+            }
+            $orig = (string) $f['name'];
+            $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+            if (!isset($docTypes[$ext])) {
+                fail('Allowed files: PDF, photos (JPG, PNG, HEIC, WebP), Word, Excel, CSV and text.');
+            }
+            // The content must match what the name says (no disguised files).
+            $sniff = (new finfo(FILEINFO_MIME_TYPE))->file((string) $f['tmp_name']) ?: '';
+            $okSniff = match (true) {
+                $ext === 'pdf' => $sniff === 'application/pdf',
+                in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true) => in_array($sniff, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true),
+                $ext === 'heic' => in_array($sniff, ['image/heic', 'image/heif', 'application/octet-stream'], true),
+                in_array($ext, ['docx', 'xlsx'], true) => in_array($sniff, ['application/zip', 'application/octet-stream', $docTypes[$ext]], true),
+                in_array($ext, ['doc', 'xls'], true) => in_array($sniff, ['application/msword', 'application/vnd.ms-excel', 'application/CDFV2', 'application/x-ole-storage', 'application/octet-stream'], true),
+                default => str_starts_with($sniff, 'text/') || $sniff === 'application/csv',
+            };
+            if (!$okSniff) {
+                fail('That file does not look like a real ' . strtoupper($ext) . ' file.');
+            }
+            if (!is_dir($base) && !@mkdir($base, 0750, true)) {
+                error_log('[portal-api] cannot create ' . $base);
+                fail('File storage is not available on the server.', 503);
+            }
+            if (!is_file($base . '/.htaccess')) {
+                @file_put_contents($base . '/.htaccess', "Require all denied\n");
+            }
+            $id = bin2hex(random_bytes(12));
+            if (!move_uploaded_file((string) $f['tmp_name'], $pathFor($id))) {
+                fail('Could not save the file.', 500);
+            }
+            $name = preg_replace('/[\x00-\x1F\x7F\/\\\\]+/u', '_', mb_substr($orig, 0, 150)) ?: ('document.' . $ext);
+            $fb->createDoc('assetDocuments', $id, [
+                'assetId' => $assetId,
+                'clientId' => (string) ($asset['clientId'] ?? ''),
+                'assetTag' => (string) ($asset['assetTag'] ?? ''),
+                'name' => $name,
+                'ext' => $ext,
+                'contentType' => $docTypes[$ext],
+                'size' => (int) $f['size'],
+                'note' => mb_substr(trim((string) ($_POST['note'] ?? '')), 0, 200),
+                'uploadedBy' => $callerEmail,
+                'uploadedByName' => (string) ($caller['name'] ?? $callerEmail),
+                'uploadedAt' => Firebase::now(),
+            ]);
+            try {
+                $fb->addDoc('activityLog', ['assetId' => $assetId, 'clientId' => (string) ($asset['clientId'] ?? ''), 'action' => 'Added a document to', 'changedBy' => $callerEmail, 'changes' => ['document' => ['before' => null, 'after' => $name]], 'timestamp' => Firebase::now()]);
+            } catch (Throwable $e) {
+                error_log('[portal-api] doc activity: ' . $e->getMessage());
+            }
+            respond(['ok' => true, 'id' => $id]);
+        }
+
+        $id = preg_replace('/[^a-f0-9]/', '', (string) ($body['id'] ?? ''));
+        $doc = $id !== '' ? $fb->getDoc('assetDocuments', $id) : null;
+        if (!$doc) {
+            fail('Document not found.', 404);
+        }
+        $mine = $role === 'manager' && ($caller['clientId'] ?? '') !== '' && ($caller['clientId'] ?? '') === ($doc['clientId'] ?? null);
+
+        if ($action === 'asset_doc_delete') {
+            if (!$callerIsAdmin && !($canInv && ($doc['uploadedBy'] ?? '') === $callerEmail)) {
+                fail('Only an administrator or the person who uploaded it can delete this.', 403);
+            }
+            @unlink($pathFor($id));
+            $fb->deleteDoc('assetDocuments', $id);
+            $audit('asset.document_deleted', $callerEmail, ['id' => $id, 'assetId' => $doc['assetId'] ?? '', 'name' => $doc['name'] ?? '']);
+            respond(['ok' => true]);
+        }
+
+        // asset_doc_download
+        if (!$canInv && !$mine) {
+            fail('Document not found.', 404);
+        }
+        $file = $pathFor($id);
+        if (!is_file($file)) {
+            fail('The file is missing on the server.', 404);
+        }
+        $type = $docTypes[(string) ($doc['ext'] ?? '')] ?? 'application/octet-stream';
+        $fname = (string) ($doc['name'] ?? 'document');
+        header('Content-Type: ' . $type);
+        header('Content-Length: ' . filesize($file));
+        header("Content-Disposition: attachment; filename=\"" . preg_replace('/[^A-Za-z0-9._ -]/', '_', $fname) . "\"; filename*=UTF-8''" . rawurlencode($fname));
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+        readfile($file);
+        exit;
     }
 
     // ======================================================= password vault

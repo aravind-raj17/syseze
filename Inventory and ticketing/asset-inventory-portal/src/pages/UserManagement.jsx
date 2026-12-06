@@ -70,7 +70,7 @@ export default function UserManagement() {
 
   // Technicians/helpdesk may reset client passwords only; admins anyone but
   // themselves (use My account for that).
-  const canResetFor = (u) => u.id !== currentUser.uid && (canManage || normalizeRole(u.role) === 'client');
+  const canResetFor = (u) => u.id !== currentUser.uid && (canManage || roleHasCompany(normalizeRole(u.role)));
 
   const activeClients = clients.filter((c) => c.active !== false);
   const chosenCompany = (u) => companyFor[u.id] ?? (activeClients.some((c) => c.id === u.suggestedClientId) ? u.suggestedClientId : '');
@@ -235,7 +235,7 @@ export default function UserManagement() {
                     <td className="px-4 py-3">
                       <span className={`chip ring-1 ring-inset ${ROLE_CHIP[r]}`}>{roleDef(r).short}</span>
                       {u.mustChangePassword && <span className="ml-1 chip bg-slate-100 text-[10px] text-slate-500 dark:bg-slate-800">temp password</span>}
-                      {r === 'client' && u.isSponsor && <span className="ml-1 chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
+                      {roleHasCompany(r) && u.isSponsor && <span className="ml-1 chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                       {roleHasCompany(r) ? clientName(u.clientId) : r === 'pending' && u.active !== false ? (
@@ -316,7 +316,7 @@ export default function UserManagement() {
                 </select>
               </label>
             )}
-            {editTarget.role === 'client' && (
+            {roleHasCompany(editTarget.role) && (
             <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!editTarget.isSponsor} onChange={(e) => setEditTarget((t) => ({ ...t, isSponsor: e.target.checked }))} />
               <span>

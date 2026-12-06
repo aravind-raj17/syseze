@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { requestPasswordReset } from '../lib/api';
+import { callApi, requestPasswordReset } from '../lib/api';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -73,7 +73,17 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password) => {
     setDeactivatedNotice(false);
-    return signInWithEmailAndPassword(auth, email, password);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      // Sign-in log for admins (IP and browser are recorded by the server).
+      callApi('log_signin').catch(() => {});
+      return cred;
+    } catch (err) {
+      if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/user-disabled', 'auth/too-many-requests'].includes(err?.code)) {
+        callApi('log_signin_failed', { email }, { auth: false }).catch(() => {});
+      }
+      throw err;
+    }
   }, []);
   const logout = useCallback(() => signOut(auth), []);
   const clearDeactivatedNotice = useCallback(() => setDeactivatedNotice(false), []);
@@ -94,7 +104,8 @@ export function AuthProvider({ children }) {
       roleLabel: roleDef(role).label,
       isAdmin: role === 'admin',
       isStaff: isStaffRole(role),
-      isClient: role === 'client',
+      // Company managers use the Service Desk exactly like client users.
+      isClient: role === 'client' || role === 'manager',
       isManager: role === 'manager',
       isPending: role === 'pending',
       clientId: userDoc?.clientId || '',

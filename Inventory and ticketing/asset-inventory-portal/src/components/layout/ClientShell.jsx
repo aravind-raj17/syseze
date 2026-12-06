@@ -5,9 +5,10 @@ import Logo from '../Logo';
 import ThemeToggle from '../ThemeToggle';
 import Icon from '../ui/Icon';
 import Avatar from '../ui/Avatar';
+import { SITE, assetsUrl } from '../../lib/sites';
 
 export default function ClientShell({ children }) {
-  const { me, logout } = useAuth();
+  const { me, logout, isManager } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -38,6 +39,12 @@ export default function ClientShell({ children }) {
               <span className="hidden sm:inline">Report an issue</span>
               <span className="sm:hidden">New</span>
             </NavLink>
+            {isManager && (
+              <a href={SITE === 'all' ? '/dashboard' : assetsUrl('/dashboard')} {...(SITE === 'all' ? {} : { target: '_blank', rel: 'noopener noreferrer' })} className={link({ isActive: false })}>
+                <span className="hidden sm:inline">Our assets</span>
+                <span className="sm:hidden">Assets</span>
+              </a>
+            )}
           </nav>
           <div className="relative ml-auto">
             <button type="button" onClick={() => setMenuOpen((v) => !v)} className="flex items-center gap-2 rounded-full p-0.5 pr-2 hover:bg-slate-100 dark:hover:bg-slate-800" aria-haspopup="menu" aria-expanded={menuOpen}>

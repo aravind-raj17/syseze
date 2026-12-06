@@ -113,6 +113,16 @@ export default function StaffShell({ children }) {
             <NavItem to={`/clients/${clientId}/passwords`} icon="lock" label="Passwords" onClick={close} />
           </Section>
         )}
+        {isManager && (
+          <Section title="Service Desk">
+            {SITE === 'all'
+              ? <NavItem to="/portal/new" icon="ticket" label="Report an issue" onClick={close} />
+              : <SiteLink href={ticketingUrl('/portal/new')} icon="ticket" label="Report an issue" newTab />}
+            {SITE === 'all'
+              ? <NavItem to="/portal" icon="chat" label="My requests" onClick={close} />
+              : <SiteLink href={ticketingUrl('/portal')} icon="chat" label="My requests" newTab />}
+          </Section>
+        )}
         {!isManager && <Section title={SITE === 'assets' ? 'Workspace' : 'Service desk'}>
           <NavItem to="/dashboard" icon="dashboard" label="Dashboard" onClick={close} />
           {SHOW_TICKETS && can(P.TICKETS_MANAGE) && <NavItem to="/tickets" icon="ticket" label="Tickets" badge={myOpen} onClick={close} />}
@@ -137,6 +147,7 @@ export default function StaffShell({ children }) {
           <Section title="Administration">
             {can(P.REPORTS) && <NavItem to="/reports" icon="chart" label="Reports" onClick={close} />}
             {(can(P.USERS_MANAGE) || can(P.USERS_RESET)) && <NavItem to={pendingAccounts ? '/admin/users?tab=pending' : '/admin/users'} icon="users" label="Users & access" badge={pendingAccounts} onClick={close} />}
+            {can(P.SIGNIN_LOGS) && <NavItem to="/admin/sign-ins" icon="shield" label="Sign-in logs" onClick={close} />}
             {can(P.SETTINGS) && <NavItem to="/settings" icon="settings" label="Settings" onClick={close} />}
           </Section>
         )}

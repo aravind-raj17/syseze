@@ -45,7 +45,7 @@ export default function NewTicketDialog({ open, defaultClientId, onClose, onCrea
 
   const staff = useMemo(() => users.filter((u) => STAFF.includes(u.role) && u.active !== false), [users]);
   const companyUsers = useMemo(
-    () => users.filter((u) => u.role === 'client' && u.clientId === values.clientId && u.active !== false),
+    () => users.filter((u) => ['client', 'manager'].includes(u.role) && u.clientId === values.clientId && u.active !== false),
     [users, values.clientId],
   );
   const client = clients.find((c) => c.id === values.clientId);

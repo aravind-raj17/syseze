@@ -93,7 +93,7 @@ export default function UserFormDialog({ open, saving, clients, onSave, onClose 
             </select>
           </Field>
         )}
-        {values.role === 'client' && (
+        {roleHasCompany(values.role) && (
             <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!values.isSponsor} onChange={(e) => setValues((v) => ({ ...v, isSponsor: e.target.checked }))} />
               <span>

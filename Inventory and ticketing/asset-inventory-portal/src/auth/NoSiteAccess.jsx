@@ -2,12 +2,11 @@ import { useAuth } from './AuthContext';
 import AuthLayout, { authButton } from './AuthLayout';
 import { SITE, assetsUrl, ticketingUrl } from '../lib/sites';
 
-// Shown when a signed-in account belongs to the other site:
-//   - Service Desk users (clients, helpdesk) on assets.syseze.com
-//   - Company managers on tickets.syseze.com
+// Shown when a Service Desk-only account (client user, helpdesk) signs in
+// on assets.syseze.com.
 // The database rules block the data as well; this is the friendly message.
 export default function NoSiteAccess() {
-  const { me, isManager, logout } = useAuth();
+  const { me, logout } = useAuth();
   const onAssets = SITE === 'assets';
   return (
     <AuthLayout>
@@ -21,7 +20,7 @@ export default function NoSiteAccess() {
             <>You are signed in as <strong className="text-white">{me?.email}</strong>, a company manager account. It works on the Asset Inventory only.</>
           )}
         </p>
-        {onAssets && !isManager ? (
+        {onAssets ? (
           <a href={ticketingUrl('/')} className={authButton + ' text-center'}>Go to the Service Desk</a>
         ) : (
           <a href={assetsUrl('/')} className={authButton + ' text-center'}>Go to the Asset Inventory</a>

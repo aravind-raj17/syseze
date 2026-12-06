@@ -8,8 +8,8 @@ rules_version = '2';
 //   standard  legacy name for agent (pre-RBAC accounts)
 //   helpdesk  tickets + approvals + daily tasks only (no inventory)
 //   client    a client company's employee: only their own tickets
-//   manager   company owner/manager: read-only view of their own company's
-//             assets and employees on the Asset Inventory; no tickets
+//   manager   company owner/manager: everything a client user can do, plus a
+//             read-only view of their own company's assets and employees
 //   pending   signed up but not yet given access: nothing
 //
 // A user with active == false is denied everything except reading their
@@ -29,7 +29,9 @@ service cloud.firestore {
     function isAdmin() { return roleIn(['admin']); }
     function isStaff() { return roleIn(['admin', 'agent', 'standard', 'helpdesk']); }
     function canInventory() { return roleIn(['admin', 'agent', 'standard']); }
-    function isClientUser() { return roleIn(['client']); }
+    // Company managers are client users too (they raise tickets, can be
+    // business sponsors), plus a read-only view of their company's inventory.
+    function isClientUser() { return roleIn(['client', 'manager']); }
     function isManager() { return roleIn(['manager']); }
     function canVault() { return roleIn(['admin', 'agent', 'standard']); }
     function myCompany(clientId) { return isManager() && myClientId() != '' && myClientId() == clientId; }
@@ -118,6 +120,13 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Files attached to assets: metadata only (files live on the server and
+    // are served by the API). Written by the server.
+    match /assetDocuments/{docId} {
+      allow read: if canInventory() || myCompany(resource.data.clientId);
+      allow write: if false;
+    }
+
     // Append-only change history for assets/employees.
     match /activityLog/{logId} {
       allow read: if canInventory();
@@ -137,6 +146,12 @@ service cloud.firestore {
     }
     match /vaultRequests/{requestId} {
       allow read: if canVault() || (isManager() && resource.data.requesterUid == request.auth.uid);
+      allow write: if false;
+    }
+    // Sign-in history: written by the server only, admins read it, and the
+    // hourly job deletes entries older than 30 days.
+    match /signInLogs/{logId} {
+      allow read: if isAdmin();
       allow write: if false;
     }
     match /vaultAudit/{logId} {

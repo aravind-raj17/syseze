@@ -15,6 +15,7 @@ export const PERMISSIONS = {
   CLIENTS_MANAGE: 'clients.manage', // add/edit companies, registration links
   SETTINGS: 'settings',
   VAULT: 'vault', // password vault: add/edit entries, request access, approve requests
+  SIGNIN_LOGS: 'signinLogs', // sign-in history (admins only)
 };
 
 const P = PERMISSIONS;
@@ -44,7 +45,7 @@ export const ROLE_DEFS = {
   manager: {
     label: 'Company manager',
     short: 'Manager',
-    description: 'Asset Inventory only: sees their own company\'s assets and employees, and can ask to view a password. No Service Desk.',
+    description: 'Everything a client user can do (raise tickets, be a business sponsor), plus a read-only view of their company\'s assets, employees and documents, and can ask to view a password.',
     staff: false,
     perms: [],
   },

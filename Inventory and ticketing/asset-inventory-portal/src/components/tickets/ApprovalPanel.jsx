@@ -43,7 +43,7 @@ function useSponsorCandidates(ticket, client) {
   return useMemo(() => {
     const blocked = new Set([norm(ticket.requester), norm(me?.email)]);
     const list = users
-      .filter((u) => u.role === 'client' && u.clientId === ticket.clientId && u.active !== false && u.email)
+      .filter((u) => ['client', 'manager'].includes(u.role) && u.clientId === ticket.clientId && u.active !== false && u.email)
       .map((u) => ({ name: u.name || u.email, email: norm(u.email), sponsor: !!u.isSponsor }));
     if (client?.approverEmail && !list.some((c) => c.email === norm(client.approverEmail))) {
       list.push({ name: client.approverName || client.approverEmail, email: norm(client.approverEmail), sponsor: true });

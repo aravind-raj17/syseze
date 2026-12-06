@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useClients } from '../hooks/useClients';
 import { useClientAssets } from '../hooks/useClientAssets';
@@ -14,6 +14,8 @@ import ExportMenu from '../components/ExportMenu';
 import CompanyHeader, { heroBtn, heroBtnPrimary } from '../components/CompanyHeader';
 import AssetSummary from '../components/AssetSummary';
 import Icon from '../components/ui/Icon';
+import AssetDocumentsDialog from '../components/AssetDocumentsDialog';
+import { subscribeCompanyDocs } from '../lib/assetDocs';
 
 const COLUMNS = [
   ['assetTag', 'Asset Tag'],
@@ -45,6 +47,11 @@ export default function ClientAssets() {
   const [saving, setSaving] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [importNotice, setImportNotice] = useState('');
+  const [docs, setDocs] = useState([]);
+  const [docsFor, setDocsFor] = useState(null);
+
+  useEffect(() => (clientId ? subscribeCompanyDocs(clientId, setDocs) : undefined), [clientId]);
+  const docsOf = (assetId) => docs.filter((d) => d.assetId === assetId);
 
   const client = clients.find((c) => c.id === clientId);
 
@@ -195,6 +202,7 @@ export default function ClientAssets() {
                     {label}{arrow(col)}
                   </th>
                 ))}
+                <th className="px-4 py-3">Documents</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
@@ -208,6 +216,17 @@ export default function ClientAssets() {
                   <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
                   <td className="px-4 py-3 dark:text-slate-200">{a.location || '—'}</td>
                   <td className="px-4 py-3 dark:text-slate-200">{a.assignedTo || '—'}</td>
+                  <td className="px-4 py-3">
+                    {docsOf(a.id).length > 0 ? (
+                      <button type="button" onClick={() => setDocsFor(a)} className="chip bg-brand-50 text-brand-700 ring-1 ring-brand-600/15 hover:bg-brand-100 dark:bg-brand-500/10 dark:text-brand-300" title="View documents">
+                        <Icon name="paperclip" className="h-3 w-3" /> {docsOf(a.id).length} file{docsOf(a.id).length === 1 ? '' : 's'}
+                      </button>
+                    ) : readOnly ? <span className="text-slate-400">—</span> : (
+                      <button type="button" onClick={() => setDocsFor(a)} className="chip text-slate-500 ring-1 ring-slate-300 hover:bg-slate-50 dark:text-slate-400 dark:ring-slate-700 dark:hover:bg-slate-800" title="Upload a document">
+                        <Icon name="plus" className="h-3 w-3" /> Upload
+                      </button>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
                       {!readOnly && <button
@@ -272,6 +291,8 @@ export default function ClientAssets() {
         onSave={handleSaveAsset}
         onClose={() => setFormOpen(false)}
       />
+
+      <AssetDocumentsDialog asset={docsFor} docs={docsFor ? docsOf(docsFor.id) : []} onClose={() => setDocsFor(null)} />
 
       <ConfirmDialog
         open={!!retireTarget}

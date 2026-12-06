@@ -54,6 +54,7 @@ Set in **Users & access**.
 | **IT Technician** | Tickets, triage, approvals, inventory, daily tasks, approve/decline new sign-ups, reset client passwords |
 | **Helpdesk** | Like a technician but **no inventory** |
 | **Client user** | Raise and follow **their own** tickets for their company; rate completed work |
+| **Company manager** | Everything a client user can do (including being a business sponsor), plus a read-only view of their own company on the Asset Inventory: assets, employees, documents, reports, and asking to see a password |
 | **Pending** | Signed up but not approved yet: sees only a "Waiting for approval" screen |
 
 Extra flag on client users: **Business sponsor**. Sponsors are offered first when a ticket needs approval.
@@ -514,7 +515,7 @@ Everyone else who signs in, such as client users and Helpdesk, sees a "No access
 **Company manager** (role *Company manager* in Users & access, tied to one company):
 - Sees only their own company: an overview, assets, employees and the password list.
 - Can download the asset report (Excel or PDF) and the employee list.
-- Cannot change anything, and has no Service Desk access.
+- Cannot change anything on the Asset Inventory. They also use the Service Desk like a client user (see below).
 - To create one: **Users & access → Create user → Company manager → choose the company**.
 
 ### Password vault
@@ -545,6 +546,38 @@ More rules:
 - It is a GitHub secret. **Deploy Server Config & Firestore Rules** adds it to the server `.env`.
 - Keep a copy somewhere safe, for example your own password manager. **If it is lost, the stored passwords cannot be recovered.**
 - Never change it once passwords are stored. They would all become unreadable.
+
+### Company managers on the Service Desk
+
+A company manager is also a client user:
+- They can raise tickets and follow their own requests on tickets.syseze.com.
+- They can be ticked as **Business sponsor** and approve requests.
+- On the Service Desk, the top menu has **Our assets**, which opens the Asset Inventory.
+- On the Asset Inventory, the menu has **Report an issue** and **My requests**, which open the Service Desk.
+
+### Documents on assets
+
+Each asset has a **Documents** column, for example for a signed onboarding form, a hand-over sheet or photos.
+
+- **Technicians and admins** upload files there by dropping them in or choosing them. Allowed types are PDF, photos (JPG, PNG, HEIC, WebP), Word, Excel, CSV and text, up to 20 MB each, with an optional description.
+- **Everyone who can see the asset**, including that company's managers, can **View** a preview (PDFs, photos and text) or **Download** the file.
+- **Only an admin, or the person who uploaded the file,** can delete it.
+
+How files are stored:
+- Files are kept on the Hostinger server in the private config folder, under `asset-files/`. The web cannot reach that folder.
+- Files are only ever handed out through the API, after checking who is asking.
+- The list of files is in the Firestore `assetDocuments` collection.
+- Each upload is added to the asset activity log.
+
+### Sign-in logs (admins only)
+
+To open them: **Administration → Sign-in logs** (on either site).
+
+- Every sign-in to either site is recorded: successful and failed.
+- Each entry shows the person, the time, the site, the **IP address** (click it to look up where it is) and the browser and device.
+- **new IP** marks a person signing in from an address they haven't used before.
+- Only admins can read the logs. The server writes them; nobody can edit them.
+- The hourly job **deletes entries older than 30 days**.
 
 **Key files:**
 - `public/api/lib/Vault.php`: encryption

@@ -28,19 +28,21 @@ export default function ProtectedRoute() {
   return <SiteGate />;
 }
 
-// assets.syseze.com is for admins, technicians and company managers only;
-// company managers have no Service Desk access.
+// assets.syseze.com is for admins, technicians and company managers only.
+// (Company managers also use the Service Desk, as client users.)
 function SiteGate() {
   const { role } = useAuth();
   if (SITE === 'assets' && !INVENTORY_SITE_ROLES.includes(role)) return <NoSiteAccess />;
-  if (SITE === 'ticketing' && role === 'manager') return <NoSiteAccess />;
   return <Outlet />;
 }
 
-/** Staff, or a company manager (dashboard, account). */
+/** Where a company manager lands: inventory on the assets site, else the portal. */
+export const managerHome = () => (SITE === 'ticketing' ? '/portal' : '/dashboard');
+
+/** Staff, or a company manager outside the Service Desk (dashboard). */
 export function RequireStaffOrManager() {
   const { isStaff, isManager } = useAuth();
-  if (isStaff || isManager) return <Outlet />;
+  if (isStaff || (isManager && SITE !== 'ticketing')) return <Outlet />;
   return <Navigate to="/portal" replace />;
 }
 
@@ -59,7 +61,7 @@ export function RequireCompanyAccess() {
 export function RequireStaff() {
   const { isStaff, isManager } = useAuth();
   if (isStaff) return <Outlet />;
-  return <Navigate to={isManager ? '/dashboard' : '/portal'} replace />;
+  return <Navigate to={isManager ? managerHome() : '/portal'} replace />;
 }
 
 export function RequireClient() {
@@ -74,6 +76,7 @@ export function RequirePerm({ perm, anyOf }) {
 }
 
 export function RoleHome() {
-  const { isClient } = useAuth();
+  const { isClient, isManager } = useAuth();
+  if (isManager) return <Navigate to={SITE === 'assets' ? '/dashboard' : '/portal'} replace />;
   return <Navigate to={isClient ? '/portal' : '/dashboard'} replace />;
 }

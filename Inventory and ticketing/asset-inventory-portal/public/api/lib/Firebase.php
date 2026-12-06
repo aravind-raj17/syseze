@@ -217,6 +217,26 @@ final class Firebase
     }
 
     /** First document in $collection where $field == $value, or null. */
+    /** Documents whose timestamp $field is before $before (oldest first). */
+    public function olderThan(string $collection, string $field, \DateTimeInterface $before, int $limit = 300): array
+    {
+        $res = $this->http('POST', $this->docsBase() . ':runQuery', json_encode([
+            'structuredQuery' => [
+                'from' => [['collectionId' => $collection]],
+                'where' => ['fieldFilter' => ['field' => ['fieldPath' => $field], 'op' => 'LESS_THAN', 'value' => ['timestampValue' => (new \DateTimeImmutable('@' . $before->getTimestamp()))->format('Y-m-d\TH:i:s\Z')]]],
+                'orderBy' => [['field' => ['fieldPath' => $field], 'direction' => 'ASCENDING']],
+                'limit' => $limit,
+            ],
+        ]));
+        $out = [];
+        foreach ($res as $row) {
+            if (!empty($row['document'])) {
+                $out[] = basename($row['document']['name']);
+            }
+        }
+        return $out;
+    }
+
     public function findOne(string $collection, string $field, string $value): ?array
     {
         $res = $this->http('POST', $this->docsBase() . ':runQuery', json_encode([

@@ -33,7 +33,7 @@ export default function ClientList() {
   const stats = useMemo(() => {
     const s = {};
     clients.forEach((c) => { s[c.id] = { users: 0, open: 0 }; });
-    users.forEach((u) => { if (u.role === 'client' && s[u.clientId] && u.active !== false) s[u.clientId].users++; });
+    users.forEach((u) => { if (['client', 'manager'].includes(u.role) && s[u.clientId] && u.active !== false) s[u.clientId].users++; });
     tickets.forEach((t) => { if (s[t.clientId] && isOpenStatus(t.status)) s[t.clientId].open++; });
     return s;
   }, [clients, users, tickets]);

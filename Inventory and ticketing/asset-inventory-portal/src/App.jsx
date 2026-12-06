@@ -18,6 +18,7 @@ const ClientAssets = lazy(() => import('./pages/ClientAssets'));
 const EmployeeList = lazy(() => import('./pages/EmployeeList'));
 const ClientPasswords = lazy(() => import('./pages/ClientPasswords'));
 const Vault = lazy(() => import('./pages/Vault'));
+const SignInLogs = lazy(() => import('./pages/SignInLogs'));
 import TicketList from './pages/TicketList';
 import TicketDetail from './pages/TicketDetail';
 import Approvals from './pages/Approvals';
@@ -31,7 +32,7 @@ import PortalHome from './pages/portal/PortalHome';
 import PortalNewTicket from './pages/portal/PortalNewTicket';
 import PortalTicket from './pages/portal/PortalTicket';
 import CrossSiteRedirect from './components/CrossSiteRedirect';
-import { SHOW_INVENTORY, SHOW_TICKETS } from './lib/sites';
+import { SHOW_INVENTORY, SHOW_TICKETS, SITE } from './lib/sites';
 
 // Ticket pages live on the ticketing subdomain, asset pages on the assets one.
 const T = (el) => (SHOW_TICKETS ? el : <CrossSiteRedirect to="ticketing" />);
@@ -54,8 +55,10 @@ const Client = ({ children }) => (
 );
 
 function AccountRoute() {
-  const { isClient } = useAuth();
-  return isClient ? <Client><Account /></Client> : <Staff><Account /></Staff>;
+  const { isClient, isManager } = useAuth();
+  // Managers on the inventory site keep the inventory layout.
+  const portalLayout = isClient && !(isManager && SITE === 'assets');
+  return portalLayout ? <Client><Account /></Client> : <Staff><Account /></Staff>;
 }
 
 export default function App() {
@@ -120,6 +123,9 @@ export default function App() {
               </Route>
               <Route element={<RequirePerm anyOf={[P.USERS_MANAGE, P.USERS_RESET]} />}>
                 <Route path="/admin/users" element={<Staff><UserManagement /></Staff>} />
+              </Route>
+              <Route element={<RequirePerm perm={P.SIGNIN_LOGS} />}>
+                <Route path="/admin/sign-ins" element={<Staff><SignInLogs /></Staff>} />
               </Route>
               <Route element={<RequirePerm perm={P.SETTINGS} />}>
                 <Route path="/settings" element={<Staff><Settings /></Staff>} />
