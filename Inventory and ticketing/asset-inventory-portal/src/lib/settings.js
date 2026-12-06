@@ -1,3 +1,4 @@
+import { ticketingUrl } from './sites';
 import { collection, deleteDoc, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '../firebase';
 
@@ -50,7 +51,7 @@ function randomToken(bytes = 18) {
 }
 
 export function registrationUrl(token) {
-  return `${window.location.origin}/register/${token}`;
+  return ticketingUrl(`/register/${token}`);
 }
 
 export function subscribeRegistrationLinks(clientId, onData) {

@@ -22,6 +22,7 @@ import StatTile from '../components/StatTile';
 import HorizontalBarChart from '../components/HorizontalBarChart';
 import { TicketIcon } from '../components/icons';
 import MonthlyTicketReport from '../components/MonthlyTicketReport';
+import { SHOW_INVENTORY, SHOW_TICKETS } from '../lib/sites';
 
 function ReportCard({ title, description, count, children }) {
   return (
@@ -90,24 +91,24 @@ export default function Reports() {
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading report data…</p>
       ) : (
         <>
-          <MonthlyTicketReport tickets={tickets} clients={clients} />
+          {SHOW_TICKETS && <MonthlyTicketReport tickets={tickets} clients={clients} />}
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {SHOW_TICKETS && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <StatTile label="Open tickets" value={ticketCounts.open} icon={TicketIcon} color="red" />
             <StatTile label="Closed tickets" value={ticketCounts.closed} icon={TicketIcon} color="green" />
-          </div>
+          </div>}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {SHOW_INVENTORY && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <MatrixTable title="Assets by status, per client" rows={assetMatrix} columns={STATUSES} />
             <MatrixTable title="Employees by status, per client" rows={employeeMatrix} columns={EMPLOYEE_STATUSES} />
-          </div>
+          </div>}
 
           <HorizontalBarChart title={`Daily task entries by staff — ${monthLabel}`} rows={taskCounts} />
 
           <div>
             <h2 className="mb-4 text-lg font-semibold text-slate-900 dark:text-white">Downloads</h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <ReportCard title="Asset Inventory" description="Every asset across every client, with the owning client on each row." count={assets.length}>
+              {SHOW_INVENTORY && <ReportCard title="Asset Inventory" description="Every asset across every client, with the owning client on each row." count={assets.length}>
                 <ExportMenu
                   disabled={assets.length === 0}
                   options={[
@@ -116,9 +117,9 @@ export default function Reports() {
                     { label: 'PDF', onSelect: () => exportAllAssetsPDF(assets, clients, `syseze-assets-${today}`) },
                   ]}
                 />
-              </ReportCard>
+              </ReportCard>}
 
-              <ReportCard title="Tickets" description="Every ticket across every client, with status, priority, and assignee." count={tickets.length}>
+              {SHOW_TICKETS && <ReportCard title="Tickets" description="Every ticket across every client, with status, priority, and assignee." count={tickets.length}>
                 <ExportMenu
                   disabled={tickets.length === 0}
                   options={[
@@ -127,9 +128,9 @@ export default function Reports() {
                     { label: 'PDF', onSelect: () => exportAllTicketsPDF(tickets, clients, `syseze-tickets-${today}`) },
                   ]}
                 />
-              </ReportCard>
+              </ReportCard>}
 
-              <ReportCard title="Employee Directory" description="Every employee across every client, with license and status." count={employees.length}>
+              {SHOW_INVENTORY && <ReportCard title="Employee Directory" description="Every employee across every client, with license and status." count={employees.length}>
                 <ExportMenu
                   disabled={employees.length === 0}
                   options={[
@@ -138,16 +139,16 @@ export default function Reports() {
                     { label: 'PDF', onSelect: () => exportEmployeesPDF(employees, `syseze-employees-${today}`, 'Employee Directory — All Clients') },
                   ]}
                 />
-              </ReportCard>
+              </ReportCard>}
 
-              <ReportCard title="Portfolio Summary" description="One branded PDF: summary stats plus full asset and ticket appendices." count={clients.length}>
+              {SHOW_INVENTORY && SHOW_TICKETS && <ReportCard title="Portfolio Summary" description="One branded PDF: summary stats plus full asset and ticket appendices." count={clients.length}>
                 <ExportMenu
                   label="Download ▾"
                   options={[
                     { label: 'PDF', onSelect: () => exportCombinedPDF(assets, tickets, employees, clients, `syseze-portfolio-summary-${today}`) },
                   ]}
                 />
-              </ReportCard>
+              </ReportCard>}
             </div>
           </div>
         </>

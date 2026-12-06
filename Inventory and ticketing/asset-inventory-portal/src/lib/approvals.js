@@ -1,3 +1,4 @@
+import { ticketingUrl } from './sites';
 import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { callApi } from './api';
@@ -22,7 +23,7 @@ function randomToken() {
 }
 
 export function approvalUrl(token) {
-  return `${window.location.origin}/approve/${token}`;
+  return ticketingUrl(`/approve/${token}`);
 }
 
 export function subscribeTicketApprovals(ticketId, onData) {

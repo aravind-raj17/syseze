@@ -30,8 +30,12 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          # 'true' once ticketing.syseze.com is live: each subdomain then shows
+          # only its own pages. Set with: gh variable set SITE_SPLIT --body true
+          VITE_SITE_SPLIT: ${{ vars.SITE_SPLIT }}
 
-      - name: Deploy dist/ via FTP
+      - name: Deploy to assets.syseze.com
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
@@ -41,6 +45,21 @@ jobs:
           port: 21
           local-dir: ./Inventory and ticketing/asset-inventory-portal/dist/
           server-dir: /assets/
+          timeout: 60000
+          exclude: |
+            **/.git*
+            **/.git*/**
+
+      - name: Deploy to ticketing.syseze.com
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASS }}
+          protocol: ftps
+          port: 21
+          local-dir: ./Inventory and ticketing/asset-inventory-portal/dist/
+          server-dir: /ticketing/
           timeout: 60000
           exclude: |
             **/.git*

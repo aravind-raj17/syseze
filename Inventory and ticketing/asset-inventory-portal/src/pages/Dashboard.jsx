@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useClients } from '../hooks/useClients';
 import { useAllAssets } from '../hooks/useAllAssets';
+import { SHOW_INVENTORY, SHOW_TICKETS } from '../lib/sites';
 import { useTickets } from '../hooks/useTickets';
 import { useAllApprovals } from '../hooks/useApprovals';
 import { countByCategory, countByStatus, countByClient } from '../lib/assetStats';
@@ -55,7 +56,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const inventory = can(PERMISSIONS.INVENTORY);
   const { clients } = useClients();
-  const { assets, loading: assetsLoading } = useAllAssets(inventory);
+  const { assets, loading: assetsLoading } = useAllAssets(inventory && SHOW_INVENTORY);
   const { tickets } = useTickets();
   const { approvals } = useAllApprovals();
   const meEmail = me.email.toLowerCase();
@@ -91,60 +92,73 @@ export default function Dashboard() {
 
   return (
     <div className="page">
-      <section className="hero-surface relative overflow-hidden rounded-3xl px-6 py-7 text-white shadow-xl sm:px-8">
-        <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-          <div>
+      {SHOW_TICKETS && (
+        <>
+          <section className="hero-surface relative overflow-hidden rounded-3xl px-6 py-7 text-white shadow-xl sm:px-8">
+            <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+              <div>
+                <p className="text-sm text-indigo-200">{greeting()},</p>
+                <h1 className="text-3xl font-semibold tracking-tight">{me.name.split(' ')[0]}</h1>
+                <p className="mt-1 text-indigo-100/90">
+                  {k.mine.length === 0 ? 'Your queue is clear. 🎉' : `You have ${k.mine.length} open ticket${k.mine.length === 1 ? '' : 's'} assigned to you.`}
+                  {k.newToday > 0 && ` ${k.newToday} new today.`}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => navigate('/tickets?view=mine')} className="rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-ink-900 shadow hover:bg-indigo-50">Open my queue</button>
+                <button type="button" onClick={() => navigate('/tickets?view=unassigned')} className="rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur hover:bg-white/20">Unassigned ({k.unassigned})</button>
+              </div>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+            <Kpi label="Open tickets" value={k.open} icon="ticket" tone="indigo" onClick={() => navigate('/tickets?view=open')} sub={`${k.unassigned} unassigned`} />
+            <Kpi label="Overdue" value={k.overdue} icon="clock" tone="red" onClick={() => navigate('/tickets?view=open')} />
+            <Kpi label="Awaiting approval" value={pendingApprovals} icon="approval" tone="fuchsia" onClick={() => navigate('/approvals')} />
+            <Kpi label="Resolved this month" value={k.resolvedMonth} icon="check" tone="emerald" onClick={() => navigate('/tickets?view=done')} />
+            <Kpi label="Satisfaction" value={k.avg ? `${k.avg.toFixed(1)} ★` : '—'} icon="star" tone="amber" sub={k.ratedCount ? `${k.ratedCount} rating${k.ratedCount === 1 ? '' : 's'} this month` : 'No ratings yet this month'} onClick={() => navigate('/tickets?view=done')} />
+          </div>
+
+          <section className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+              <div>
+                <h2 className="font-semibold text-slate-900 dark:text-white">My queue</h2>
+                <p className="text-xs text-slate-500">Highest priority first</p>
+              </div>
+              <button type="button" onClick={() => navigate('/tickets?view=mine')} className="btn btn-ghost btn-sm">View all <Icon name="arrowRight" className="h-3.5 w-3.5" /></button>
+            </div>
+            {queue.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">Nothing assigned to you. Check the unassigned tickets to help out.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                {queue.map((t) => (
+                  <li key={t.id}>
+                    <button type="button" onClick={() => navigate(`/tickets/${t.id}`)} className="flex w-full flex-wrap items-center gap-3 px-5 py-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <span className="font-mono text-[11px] text-slate-400">{ticketRef(t)}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium text-slate-900 dark:text-white">{t.title}</span>
+                      <span className="hidden text-xs text-slate-500 sm:inline">{clientName(t.clientId)}</span>
+                      <TicketPriorityBadge priority={t.priority} />
+                      <TicketStatusBadge status={t.status} />
+                      <span className="w-20 text-right text-xs text-slate-400">{timeAgo(t.updatedAt || t.createdAt)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+      {!SHOW_TICKETS && (
+        <section className="hero-surface relative overflow-hidden rounded-3xl px-6 py-7 text-white shadow-xl sm:px-8">
+          <div className="relative z-10">
             <p className="text-sm text-indigo-200">{greeting()},</p>
             <h1 className="text-3xl font-semibold tracking-tight">{me.name.split(' ')[0]}</h1>
-            <p className="mt-1 text-indigo-100/90">
-              {k.mine.length === 0 ? 'Your queue is clear. 🎉' : `You have ${k.mine.length} open ticket${k.mine.length === 1 ? '' : 's'} assigned to you.`}
-              {k.newToday > 0 && ` ${k.newToday} new today.`}
-            </p>
+            <p className="mt-1 text-indigo-100/90">Here is the state of every company’s devices and people.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => navigate('/tickets?view=mine')} className="rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-ink-900 shadow hover:bg-indigo-50">Open my queue</button>
-            <button type="button" onClick={() => navigate('/tickets?view=unassigned')} className="rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur hover:bg-white/20">Unassigned ({k.unassigned})</button>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <Kpi label="Open tickets" value={k.open} icon="ticket" tone="indigo" onClick={() => navigate('/tickets?view=open')} sub={`${k.unassigned} unassigned`} />
-        <Kpi label="Overdue" value={k.overdue} icon="clock" tone="red" onClick={() => navigate('/tickets?view=open')} />
-        <Kpi label="Awaiting approval" value={pendingApprovals} icon="approval" tone="fuchsia" onClick={() => navigate('/approvals')} />
-        <Kpi label="Resolved this month" value={k.resolvedMonth} icon="check" tone="emerald" onClick={() => navigate('/tickets?view=done')} />
-        <Kpi label="Satisfaction" value={k.avg ? `${k.avg.toFixed(1)} ★` : '—'} icon="star" tone="amber" sub={k.ratedCount ? `${k.ratedCount} rating${k.ratedCount === 1 ? '' : 's'} this month` : 'No ratings yet this month'} onClick={() => navigate('/tickets?view=done')} />
-      </div>
-
-      <section className="card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-          <div>
-            <h2 className="font-semibold text-slate-900 dark:text-white">My queue</h2>
-            <p className="text-xs text-slate-500">Highest priority first</p>
-          </div>
-          <button type="button" onClick={() => navigate('/tickets?view=mine')} className="btn btn-ghost btn-sm">View all <Icon name="arrowRight" className="h-3.5 w-3.5" /></button>
-        </div>
-        {queue.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-slate-500">Nothing assigned to you. Check the unassigned tickets to help out.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {queue.map((t) => (
-              <li key={t.id}>
-                <button type="button" onClick={() => navigate(`/tickets/${t.id}`)} className="flex w-full flex-wrap items-center gap-3 px-5 py-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                  <span className="font-mono text-[11px] text-slate-400">{ticketRef(t)}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-slate-900 dark:text-white">{t.title}</span>
-                  <span className="hidden text-xs text-slate-500 sm:inline">{clientName(t.clientId)}</span>
-                  <TicketPriorityBadge priority={t.priority} />
-                  <TicketStatusBadge status={t.status} />
-                  <span className="w-20 text-right text-xs text-slate-400">{timeAgo(t.updatedAt || t.createdAt)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {inventory && (
+      {inventory && SHOW_INVENTORY && (
         <section className="flex flex-col gap-4">
           <div className="flex items-end justify-between">
             <div>

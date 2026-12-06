@@ -27,6 +27,12 @@ import Account from './pages/Account';
 import PortalHome from './pages/portal/PortalHome';
 import PortalNewTicket from './pages/portal/PortalNewTicket';
 import PortalTicket from './pages/portal/PortalTicket';
+import CrossSiteRedirect from './components/CrossSiteRedirect';
+import { SHOW_INVENTORY, SHOW_TICKETS } from './lib/sites';
+
+// Ticket pages live on the ticketing subdomain, asset pages on the assets one.
+const T = (el) => (SHOW_TICKETS ? el : <CrossSiteRedirect to="ticketing" />);
+const I = (el) => (SHOW_INVENTORY ? el : <CrossSiteRedirect to="assets" />);
 
 const Staff = ({ children }) => (
   <>
@@ -57,9 +63,9 @@ export default function App() {
           {/* Public */}
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/register/:token" element={<Register />} />
-          <Route path="/approve/:token" element={<ApprovePage />} />
+          <Route path="/register" element={T(<Register />)} />
+          <Route path="/register/:token" element={T(<Register />)} />
+          <Route path="/approve/:token" element={T(<ApprovePage />)} />
 
           {/* Signed in */}
           <Route element={<ProtectedRoute />}>
@@ -68,9 +74,9 @@ export default function App() {
 
             {/* Client users: self-service portal */}
             <Route element={<RequireClient />}>
-              <Route path="/portal" element={<Client><PortalHome /></Client>} />
-              <Route path="/portal/new" element={<Client><PortalNewTicket /></Client>} />
-              <Route path="/portal/tickets/:ticketId" element={<Client><PortalTicket /></Client>} />
+              <Route path="/portal" element={T(<Client><PortalHome /></Client>)} />
+              <Route path="/portal/new" element={T(<Client><PortalNewTicket /></Client>)} />
+              <Route path="/portal/tickets/:ticketId" element={T(<Client><PortalTicket /></Client>)} />
             </Route>
 
             {/* Staff */}
@@ -78,9 +84,9 @@ export default function App() {
               <Route path="/dashboard" element={<Staff><Dashboard /></Staff>} />
 
               <Route element={<RequirePerm perm={P.TICKETS_MANAGE} />}>
-                <Route path="/tickets" element={<Staff><TicketList /></Staff>} />
-                <Route path="/tickets/:ticketId" element={<Staff><TicketDetail /></Staff>} />
-                <Route path="/approvals" element={<Staff><Approvals /></Staff>} />
+                <Route path="/tickets" element={T(<Staff><TicketList /></Staff>)} />
+                <Route path="/tickets/:ticketId" element={T(<Staff><TicketDetail /></Staff>)} />
+                <Route path="/approvals" element={T(<Staff><Approvals /></Staff>)} />
               </Route>
 
               <Route element={<RequirePerm perm={P.DAILY_TASKS} />}>
@@ -89,8 +95,8 @@ export default function App() {
 
               <Route element={<RequirePerm perm={P.INVENTORY} />}>
                 <Route path="/clients" element={<Staff><ClientList /></Staff>} />
-                <Route path="/clients/:clientId" element={<Staff><ClientAssets /></Staff>} />
-                <Route path="/clients/:clientId/employees" element={<Staff><EmployeeList /></Staff>} />
+                <Route path="/clients/:clientId" element={I(<Staff><ClientAssets /></Staff>)} />
+                <Route path="/clients/:clientId/employees" element={I(<Staff><EmployeeList /></Staff>)} />
               </Route>
 
               <Route element={<RequirePerm perm={P.REPORTS} />}>

@@ -9,6 +9,7 @@ import Logo from '../Logo';
 import ThemeToggle from '../ThemeToggle';
 import Icon from '../ui/Icon';
 import Avatar from '../ui/Avatar';
+import { SHOW_INVENTORY, SHOW_TICKETS, SITE, SITE_NAME, assetsUrl, ticketingUrl } from '../../lib/sites';
 
 function NavItem({ to, icon, label, badge, onClick }) {
   return (
@@ -34,6 +35,16 @@ function NavItem({ to, icon, label, badge, onClick }) {
         </>
       )}
     </NavLink>
+  );
+}
+
+function SiteLink({ href, icon, label }) {
+  return (
+    <a href={href} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white">
+      <Icon name={icon} className="h-[18px] w-[18px] text-slate-400" />
+      <span className="flex-1">{label}</span>
+      <Icon name="arrowRight" className="h-3.5 w-3.5 text-slate-500" />
+    </a>
   );
 }
 
@@ -75,21 +86,21 @@ export default function StaffShell({ children }) {
         <Logo className="h-9" />
         <div className="leading-tight">
           <p className="text-sm font-semibold text-white">SysEze</p>
-          <p className="text-[11px] tracking-wide text-slate-400">IT Service Portal</p>
+          <p className="text-[11px] tracking-wide text-slate-400">{SITE_NAME}</p>
         </div>
       </div>
 
       <nav className="flex flex-1 flex-col overflow-y-auto px-3 pb-4">
-        <Section title="Service desk">
+        <Section title={SITE === 'assets' ? 'Workspace' : 'Service desk'}>
           <NavItem to="/dashboard" icon="dashboard" label="Dashboard" onClick={close} />
-          {can(P.TICKETS_MANAGE) && <NavItem to="/tickets" icon="ticket" label="Tickets" badge={myOpen} onClick={close} />}
-          {can(P.TICKETS_MANAGE) && <NavItem to="/approvals" icon="approval" label="Approvals" badge={pendingApprovals} onClick={close} />}
+          {SHOW_TICKETS && can(P.TICKETS_MANAGE) && <NavItem to="/tickets" icon="ticket" label="Tickets" badge={myOpen} onClick={close} />}
+          {SHOW_TICKETS && can(P.TICKETS_MANAGE) && <NavItem to="/approvals" icon="approval" label="Approvals" badge={pendingApprovals} onClick={close} />}
           {can(P.DAILY_TASKS) && <NavItem to="/daily-tasks" icon="calendar" label="Daily tasks" onClick={close} />}
         </Section>
 
         {can(P.INVENTORY) && (
-          <Section title="Inventory">
-            <NavItem to="/clients" icon="building" label="Companies & assets" onClick={close} />
+          <Section title={SHOW_INVENTORY ? 'Inventory' : 'Companies'}>
+            <NavItem to="/clients" icon="building" label={SHOW_INVENTORY ? 'Companies & assets' : 'Companies'} onClick={close} />
           </Section>
         )}
 
@@ -98,6 +109,17 @@ export default function StaffShell({ children }) {
             {can(P.REPORTS) && <NavItem to="/reports" icon="chart" label="Reports" onClick={close} />}
             {(can(P.USERS_MANAGE) || can(P.USERS_RESET)) && <NavItem to="/admin/users" icon="users" label="Users & access" onClick={close} />}
             {can(P.SETTINGS) && <NavItem to="/settings" icon="settings" label="Settings" onClick={close} />}
+          </Section>
+        )}
+
+        {SITE === 'ticketing' && can(P.INVENTORY) && (
+          <Section title="Switch to">
+            <SiteLink href={assetsUrl('/clients')} icon="box" label="Asset Inventory" />
+          </Section>
+        )}
+        {SITE === 'assets' && can(P.TICKETS_MANAGE) && (
+          <Section title="Switch to">
+            <SiteLink href={ticketingUrl('/dashboard')} icon="ticket" label="Service Desk" />
           </Section>
         )}
       </nav>
