@@ -11,7 +11,10 @@ export const TICKET_TYPES = TICKET_TYPE_INFO.map((t) => t.key);
 export const typeInfo = (key) => TICKET_TYPE_INFO.find((t) => t.key === key) || null;
 // 'Request' is the pre-triage legacy value.
 export const typeLabel = (key) => typeInfo(key)?.label || (key === 'Request' ? 'Request (legacy)' : key || 'Needs triage');
-export const needsTriage = (ticket) => !ticket.type;
+// A ticket is triaged once a technician has classified it (triagedAt).
+// Tickets from before triage existed carry an automatic type ('Incident' /
+// 'Request') that nobody chose, so they still need triage.
+export const needsTriage = (ticket) => !ticket.type || !ticket.triagedAt;
 
 // Stored values stay backwards compatible with existing tickets and the PHP
 // monthly report; STATUS_LABELS gives them friendlier names in the UI.

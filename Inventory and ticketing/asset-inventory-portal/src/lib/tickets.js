@@ -209,7 +209,7 @@ export async function updateTicketStatus(ticket, newStatus, changedBy, { note } 
 // allowed and recorded the same way.
 export async function setTicketType(ticket, type, actor) {
   const patch = { type, updatedAt: serverTimestamp() };
-  const first = !ticket.type;
+  const first = !ticket.triagedAt;
   if (first) {
     patch.triagedAt = serverTimestamp();
     patch.triagedBy = actor.email;
@@ -240,7 +240,7 @@ export async function closeTicket(ticket, { resolution, note, type }, actor) {
   const label = resolutionLabel(resolution);
   const now = serverTimestamp();
   await updateDoc(doc(db, 'tickets', ticket.id), {
-    ...(!ticket.type && type ? { type, triagedAt: now, triagedBy: actor.email, triagedByName: actor.name || actor.email } : {}),
+    ...(!ticket.triagedAt && type ? { type, triagedAt: now, triagedBy: actor.email, triagedByName: actor.name || actor.email } : {}),
     status: 'Closed',
     resolution,
     resolutionNote: note.trim().slice(0, 5000),

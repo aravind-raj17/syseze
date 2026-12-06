@@ -110,7 +110,7 @@ export default function TicketDetail() {
   const pickType = (type) => run(async () => {
     await setTicketType(ticket, type, me);
     if (typeInfo(type)?.needsApproval && !approvals.some((a) => a.status === 'pending' || a.status === 'approved')) setApprovalStart((n) => n + 1);
-  }, `${ticket.type ? 'Type changed to' : 'Triaged as'} ${typeLabel(type)}.`);
+  }, `${untriaged ? 'Triaged as' : 'Type changed to'} ${typeLabel(type)}.`);
   const untriaged = needsTriage(ticket);
   const onStatusPick = (value) => (value === '__close' ? setCloseOpen(true) : setStatus(value));
   // Working states a technician can move between; finishing always goes
@@ -138,7 +138,7 @@ export default function TicketDetail() {
               <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">{ticketRef(ticket)}</span>
               <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} />
               <TicketPriorityBadge priority={ticket.priority} />
-              <TypeChip type={ticket.type} />
+              <TypeChip type={untriaged ? '' : ticket.type} />
               {overdue && <span className="chip bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300">Overdue</span>}
             </div>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">{ticket.title}</h1>
@@ -302,10 +302,10 @@ export default function TicketDetail() {
             <p className="text-sm font-semibold text-slate-900 dark:text-white">Details</p>
             <div className="grid grid-cols-2 gap-3">
               <SidebarField label="Type">
-                <select className="input" value={ticket.type || ''} disabled={busy} onChange={(e) => e.target.value && pickType(e.target.value)}>
-                  {!ticket.type && <option value="" disabled>Needs triage</option>}
+                <select className="input" value={untriaged ? '' : ticket.type} disabled={busy} onChange={(e) => e.target.value && pickType(e.target.value)}>
+                  {untriaged && <option value="" disabled>Needs triage</option>}
                   {TICKET_TYPE_INFO.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-                  {ticket.type && !typeInfo(ticket.type) && <option value={ticket.type}>{typeLabel(ticket.type)}</option>}
+                  {!untriaged && !typeInfo(ticket.type) && <option value={ticket.type}>{typeLabel(ticket.type)}</option>}
                 </select>
               </SidebarField>
               <SidebarField label="Category">

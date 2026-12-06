@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Modal from '../ui/Modal';
-import { RESOLUTIONS, TICKET_TYPE_INFO, resolutionOf } from '../../ticketConstants';
+import { RESOLUTIONS, TICKET_TYPE_INFO, needsTriage, resolutionOf } from '../../ticketConstants';
 
 // The single way a technician finishes a ticket: choose how it ended and
 // write a short note for the requester. Replaces separate Resolve / Close.
@@ -8,7 +8,7 @@ export default function CloseTicketDialog({ open, ticket, onClose, onConfirm, ap
   const [resolution, setResolution] = useState(ticket?.approvalStatus === 'rejected' ? 'rejected' : 'completed');
   const [note, setNote] = useState('');
   const [type, setType] = useState('');
-  const untriaged = !ticket?.type;
+  const untriaged = !!ticket && needsTriage(ticket);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const res = resolutionOf(resolution);
