@@ -198,3 +198,9 @@ export async function approveAccount(uid, clientId) {
 export async function declineAccount(uid) {
   await callApi('decline_account', { uid });
 }
+
+// Admin only: permanently delete a deactivated account so the email can be
+// used to register again.
+export async function deleteAccount(uid) {
+  await callApi('delete_account', { uid });
+}

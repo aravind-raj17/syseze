@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useUsers } from '../hooks/useUsers';
 import { useClients } from '../hooks/useClients';
-import { approveAccount, createUserWithRole, declineAccount, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
+import { approveAccount, createUserWithRole, declineAccount, deleteAccount, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
 import { useAuth } from '../auth/AuthContext';
 import { PERMISSIONS, roleDef, normalizeRole } from '../roleConstants';
 import UserFormDialog, { RolePicker } from '../components/UserFormDialog';
@@ -34,6 +34,7 @@ export default function UserManagement() {
   const [companyFor, setCompanyFor] = useState({}); // pending uid -> chosen clientId
   const [decideBusy, setDecideBusy] = useState('');
   const [declineTarget, setDeclineTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -96,6 +97,20 @@ export default function UserManagement() {
       toast(`Declined ${u.email}. They cannot sign in.`);
     } catch (err) {
       toast(err.message || 'Could not decline the account.', 'error');
+    } finally {
+      setDecideBusy('');
+    }
+  };
+
+  const doDelete = async () => {
+    const u = deleteTarget;
+    setDeleteTarget(null);
+    setDecideBusy(u.id);
+    try {
+      await deleteAccount(u.id);
+      toast(`Deleted ${u.email}. This email can now register again.`);
+    } catch (err) {
+      toast(err.message || 'Could not delete the account.', 'error');
     } finally {
       setDecideBusy('');
     }
@@ -244,7 +259,7 @@ export default function UserManagement() {
                         {r !== 'pending' && canResetFor(u) && u.active !== false && (
                           <button type="button" onClick={() => { setTempPw(''); setResetTarget(u); }} className="btn btn-secondary btn-sm"><Icon name="key" className="h-3.5 w-3.5" /> Reset password</button>
                         )}
-                        {canManage && !isSelf && r !== 'pending' && (
+                        {canManage && !isSelf && (r !== 'pending' || u.active === false) && (
                           <>
                             <button type="button" onClick={() => setEditTarget({ ...u, role: r === 'pending' ? 'client' : r, clientId: u.clientId || '' })} className="btn btn-secondary btn-sm">
                               {r === 'pending' ? 'Approve' : 'Edit access'}
@@ -252,6 +267,11 @@ export default function UserManagement() {
                             <button type="button" onClick={() => setToggleTarget(u)} className={`btn btn-sm ${u.active === false ? 'btn-secondary' : 'btn-ghost text-red-600'}`}>
                               {u.active === false ? 'Reactivate' : 'Deactivate'}
                             </button>
+                            {u.active === false && (
+                              <button type="button" disabled={decideBusy === u.id} onClick={() => setDeleteTarget(u)} className="btn btn-ghost btn-sm text-red-600">
+                                <Icon name="trash" className="h-3.5 w-3.5" /> Delete
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
@@ -343,6 +363,15 @@ export default function UserManagement() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title={deleteTarget ? `Delete ${deleteTarget.name || deleteTarget.email} permanently?` : ''}
+        body={deleteTarget ? `The login and profile for ${deleteTarget.email} are removed for good, and the same email can register again. Tickets they raised stay, with their name. This cannot be undone.` : ''}
+        confirmLabel="Delete permanently"
+        onConfirm={doDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       <ConfirmDialog
         open={!!declineTarget}

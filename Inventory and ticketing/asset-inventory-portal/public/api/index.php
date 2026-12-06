@@ -835,6 +835,37 @@ switch ($action) {
         respond(['ok' => true]);
     }
 
+    // Permanently removes a deactivated account (login + profile) so the
+    // same email can register again. Tickets they raised keep their name
+    // and email. Admins only, and only for deactivated accounts.
+    case 'delete_account': {
+        if (!$callerIsAdmin) {
+            fail('Access denied.', 403);
+        }
+        $uid = (string) ($body['uid'] ?? '');
+        if ($uid === $callerUid) {
+            fail('You cannot delete your own account.');
+        }
+        $target = $fb->getDoc('users', $uid);
+        if (!$target) {
+            fail('User not found.', 404);
+        }
+        if (($target['active'] ?? true) !== false) {
+            fail('Deactivate the account first, then delete it.', 409);
+        }
+        try {
+            $fb->deleteAuthUser($uid);
+        } catch (Throwable $e) {
+            if (!str_contains($e->getMessage(), 'USER_NOT_FOUND')) {
+                error_log('[portal-api] delete_account auth: ' . $e->getMessage());
+                fail('Could not delete the login. Please try again.', 502);
+            }
+        }
+        $fb->deleteDoc('users', $uid);
+        $audit('user.deleted', $callerEmail, ['uid' => $uid, 'email' => $target['email'] ?? '', 'role' => $target['role'] ?? '']);
+        respond(['ok' => true]);
+    }
+
     case 'set_disabled': {
         if (!$callerIsAdmin) {
             fail('Access denied.', 403);

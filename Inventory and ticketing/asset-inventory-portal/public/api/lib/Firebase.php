@@ -149,6 +149,18 @@ final class Firebase
         $this->http('POST', $this->docsBase() . "/{$collection}?documentId=" . rawurlencode($id), json_encode(['fields' => self::encodeFields($fields)]));
     }
 
+    public function deleteDoc(string $collection, string $id): void
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/', $id)) {
+            return;
+        }
+        try {
+            $this->http('DELETE', $this->docsBase() . "/{$collection}/{$id}");
+        } catch (HttpNotFound) {
+            // already gone
+        }
+    }
+
     /** All documents in a (small) collection. */
     public function listDocs(string $collection): array
     {
