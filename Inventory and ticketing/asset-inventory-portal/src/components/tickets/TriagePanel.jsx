@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Icon from '../ui/Icon';
-import { TICKET_TYPE_INFO } from '../../ticketConstants';
+import { TICKET_TYPE_INFO, typeInfo } from '../../ticketConstants';
+import { ApprovalSender } from './ApprovalPanel';
 
 const TONES = {
   red: 'text-red-600 bg-red-50 dark:bg-red-500/10 dark:text-red-300',
@@ -11,8 +12,11 @@ const TONES = {
 
 // Shown on a ticket nobody has classified yet. The technician decides what
 // kind of ticket it is; that also starts work on it.
-export default function TriagePanel({ ticket, onPick, busy }) {
+// Standard requests: picking the type opens the sponsor picker right here;
+// sending triages the ticket and emails the sponsor in one step.
+export default function TriagePanel({ ticket, client, onPick, onTriage, onFallback, busy }) {
   const [picked, setPicked] = useState('');
+  const pickedInfo = typeInfo(picked);
   return (
     <div className="card flex flex-col gap-4 p-5 ring-2 ring-sky-200 dark:ring-sky-500/30">
       <div className="flex items-start gap-3">
@@ -33,7 +37,7 @@ export default function TriagePanel({ ticket, onPick, busy }) {
             key={t.key}
             type="button"
             disabled={busy}
-            onClick={() => { setPicked(t.key); onPick(t.key); }}
+            onClick={() => { setPicked(t.key); if (!t.needsApproval) onPick(t.key); }}
             className={`flex items-start gap-3 rounded-xl border p-3 text-left transition hover:border-brand-400 hover:bg-brand-50/40 disabled:opacity-60 dark:hover:bg-brand-500/5 ${picked === t.key ? 'border-brand-500' : 'border-slate-200 dark:border-slate-700'}`}
           >
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${TONES[t.tone]}`}>
@@ -42,11 +46,21 @@ export default function TriagePanel({ ticket, onPick, busy }) {
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-slate-900 dark:text-white">{t.label}</span>
               <span className="block text-xs text-slate-500 dark:text-slate-400">{t.hint}</span>
-              {t.needsApproval && <span className="mt-1 inline-block text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-300">Opens the approval request next</span>}
+              {t.needsApproval && <span className="mt-1 inline-block text-[11px] font-medium text-fuchsia-700 dark:text-fuchsia-300">Goes to the business sponsor</span>}
             </span>
           </button>
         ))}
       </div>
+      {pickedInfo?.needsApproval && (
+        <div className="flex flex-col gap-3 rounded-xl border border-fuchsia-200 bg-fuchsia-50/40 p-4 dark:border-fuchsia-500/30 dark:bg-fuchsia-500/5">
+          <p className="text-sm text-slate-700 dark:text-slate-200">
+            <strong>{pickedInfo.label}</strong> — who should approve it? They will get an email showing this request as {ticket.requesterName || 'the user'} wrote it, with Approve / Reject buttons.
+          </p>
+          <ApprovalSender key={picked} ticket={ticket} client={client} typeKey={picked} beforeSend={() => onTriage(picked)} sendLabel="Send for approval" onFallback={onFallback}>
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => onPick(picked)}>Triage only, send later</button>
+          </ApprovalSender>
+        </div>
+      )}
     </div>
   );
 }

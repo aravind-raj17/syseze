@@ -88,18 +88,11 @@ export default function ApprovePage() {
           </div>
 
           <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-            <p className="text-xs text-slate-400">Cost</p>
-            <p className={`font-semibold text-white ${cost ? 'text-3xl' : 'text-base'}`}>{cost || 'No cost involved'}</p>
+            <p className="text-xs text-slate-400">What {approval.requesterName || 'they'} asked for</p>
+            <p className="mt-1 text-sm whitespace-pre-wrap text-slate-100">{approval.ticketDescription || approval.item}</p>
+            {cost && <p className="mt-3 border-t border-white/10 pt-3 text-sm text-slate-200">Cost: <strong className="text-white">{cost}</strong></p>}
             {approval.notes && <p className="mt-3 border-t border-white/10 pt-3 text-sm whitespace-pre-wrap text-slate-200">{approval.notes}</p>}
-            <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-white/10 pt-3 text-sm">
-              <div className="flex justify-between gap-3"><dt className="text-slate-400">Ticket</dt><dd className="text-right text-slate-200">{approval.ticketRef} — {approval.ticketTitle}</dd></div>
-            </dl>
-            {approval.ticketDescription && (
-              <details className="mt-2 text-sm text-slate-300">
-                <summary className="cursor-pointer text-slate-400">Original request</summary>
-                <p className="mt-2 whitespace-pre-wrap">{approval.ticketDescription}</p>
-              </details>
-            )}
+            <p className="mt-3 border-t border-white/10 pt-3 text-xs text-slate-400">Ticket {approval.ticketRef}</p>
           </div>
 
           {expired ? (

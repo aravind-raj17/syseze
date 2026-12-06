@@ -31,7 +31,7 @@ import TicketPriorityBadge from '../components/TicketPriorityBadge';
 import StatusStepper from '../components/tickets/StatusStepper';
 import Conversation, { fullDate } from '../components/tickets/Conversation';
 import ReplyBox from '../components/tickets/ReplyBox';
-import ApprovalPanel from '../components/tickets/ApprovalPanel';
+import ApprovalPanel, { ApprovalFallbackModal } from '../components/tickets/ApprovalPanel';
 import CloseTicketDialog from '../components/tickets/CloseTicketDialog';
 import StatusMenu from '../components/tickets/StatusMenu';
 import TriagePanel, { TypeChip } from '../components/tickets/TriagePanel';
@@ -58,7 +58,7 @@ export default function TicketDetail() {
   const [showActivity, setShowActivity] = useState(true);
   const [busy, setBusy] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
-  const [approvalStart, setApprovalStart] = useState(0);
+  const [approvalFallback, setApprovalFallback] = useState(null);
   const syncing = useRef(false);
 
   const staff = useMemo(() => users.filter((u) => STAFF.includes(u.role) && u.active !== false), [users]);
@@ -108,7 +108,6 @@ export default function TicketDetail() {
   };
   const pickType = (type) => run(async () => {
     await setTicketType(ticket, type, me);
-    if (typeInfo(type)?.needsApproval && !approvals.some((a) => a.status === 'pending' || a.status === 'approved')) setApprovalStart((n) => n + 1);
   }, `${untriaged ? 'Triaged as' : 'Type changed to'} ${typeLabel(type)}.`);
   const untriaged = needsTriage(ticket);
   const resolution = resolutionOf(ticket.resolution);
@@ -155,7 +154,7 @@ export default function TicketDetail() {
 
       <div className="card p-5"><StatusStepper ticket={ticket} /></div>
 
-      {untriaged && open && <TriagePanel ticket={ticket} onPick={pickType} busy={busy} />}
+      {untriaged && open && <TriagePanel ticket={ticket} client={client} onPick={pickType} onTriage={(type) => setTicketType(ticket, type, me)} onFallback={setApprovalFallback} busy={busy} />}
 
       {ticket.status === 'Closed' && resolution && (
         <div className={`flex items-start gap-3 rounded-xl px-4 py-3 text-sm ${resolution.tone === 'good' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-100' : resolution.tone === 'bad' ? 'bg-red-50 text-red-900 dark:bg-red-500/10 dark:text-red-100' : 'bg-slate-100 text-slate-800 dark:bg-slate-800/70 dark:text-slate-100'}`}>
@@ -251,8 +250,7 @@ export default function TicketDetail() {
               ticket={ticket}
               approvals={approvals}
               client={client}
-              highlight
-              startToken={approvalStart}
+              onFallback={setApprovalFallback}
             />
           )}
 
@@ -320,6 +318,7 @@ export default function TicketDetail() {
         </aside>
       </div>
 
+      <ApprovalFallbackModal fallback={approvalFallback} onClose={() => setApprovalFallback(null)} />
       {closeOpen && <CloseTicketDialog open ticket={ticket} initialResolution={typeof closeOpen === 'string' ? closeOpen : undefined} approvalMissing={typeInfo(ticket.type)?.needsApproval && !approvals.some((a) => a.status === 'approved')} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
     </div>
   );

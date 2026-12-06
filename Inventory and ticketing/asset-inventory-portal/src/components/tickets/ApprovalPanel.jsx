@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
 import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
-import { APPROVAL_TYPES, approvalCost, defaultApprovalType, ticketRef } from '../../ticketConstants';
+import { approvalCost, ticketRef, typeLabel } from '../../ticketConstants';
 import Avatar from '../ui/Avatar';
 import Modal from '../ui/Modal';
 import Icon from '../ui/Icon';
@@ -74,26 +74,26 @@ function SponsorPicker({ candidates, name, email, onPick, onName, onEmail }) {
           </ul>
         )}
       </div>
-      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-        Sponsor email
-        <input type="email" className="input" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="Filled in when you pick a name" />
-      </label>
+      {email && candidates.some((c) => c.email === email) ? (
+        <p className="-mt-1 text-xs text-slate-500">{email}</p>
+      ) : (
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+          Sponsor email
+          <input type="email" className="input" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="Not registered? Type their email" />
+        </label>
+      )}
     </div>
   );
 }
 
-// `startToken`: bump it to open the request form (e.g. right after a ticket
-// is triaged as a Standard request).
-export default function ApprovalPanel({ ticket, approvals, client, highlight, startToken = 0 }) {
+// People who can approve: active users of this ticket's company (sponsors
+// first), plus the company's default approver. Never the person who raised
+// the ticket, and never the technician asking.
+function useSponsorCandidates(ticket, client) {
   const { me } = useAuth();
-  const toast = useToast();
   const { users } = useUsers();
-
-  // People who can approve: active users of this ticket's company (sponsors
-  // first), plus the company's default approver. Never the person who
-  // raised the ticket, and never the technician asking.
-  const blocked = useMemo(() => new Set([norm(ticket.requester), norm(me?.email)]), [ticket.requester, me?.email]);
-  const candidates = useMemo(() => {
+  return useMemo(() => {
+    const blocked = new Set([norm(ticket.requester), norm(me?.email)]);
     const list = users
       .filter((u) => u.role === 'client' && u.clientId === ticket.clientId && u.active !== false && u.email)
       .map((u) => ({ name: u.name || u.email, email: norm(u.email), sponsor: !!u.isSponsor }));
@@ -103,60 +103,98 @@ export default function ApprovalPanel({ ticket, approvals, client, highlight, st
     return list
       .filter((c) => !blocked.has(c.email))
       .sort((a, b) => Number(b.sponsor) - Number(a.sponsor) || a.name.localeCompare(b.name));
-  }, [users, ticket.clientId, client, blocked]);
-  const [open, setOpen] = useState(false);
+  }, [users, ticket.clientId, ticket.requester, client, me?.email]);
+}
+
+// Inline "send to the business sponsor": the technician only picks who
+// approves. The sponsor's email shows the ticket itself (title + what the
+// user wrote), so there is nothing else to fill in.
+export function ApprovalSender({ ticket, client, typeKey, beforeSend, sendLabel = 'Send for approval', onFallback, children }) {
+  const { me } = useAuth();
+  const toast = useToast();
+  const candidates = useSponsorCandidates(ticket, client);
+  const only = candidates.filter((c) => c.sponsor);
+  const [name, setName] = useState(only.length === 1 ? only[0].name : '');
+  const [email, setEmail] = useState(only.length === 1 ? only[0].email : '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [fallback, setFallback] = useState(null); // approval needing manual send
-  const [form, setForm] = useState(null);
 
-  const startRequest = () => {
-    const sponsors = candidates.filter((c) => c.sponsor);
-    const first = sponsors.length === 1 ? sponsors[0] : null;
-    setForm({
-      requestType: defaultApprovalType(ticket.category),
-      item: '',
-      costText: '',
-      notes: '',
-      approverName: first?.name || '',
-      approverEmail: first?.email || '',
-    });
-    setError('');
-    setOpen(true);
-  };
-
-  const lastToken = useRef(0);
-  useEffect(() => {
-    if (startToken && startToken !== lastToken.current) {
-      lastToken.current = startToken;
-      startRequest();
-    }
-  });
-
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-
-  const submit = async () => {
-    if (!form.item.trim()) return setError('Describe what needs approval.');
-    if (!form.approverName.trim() || !/^\S+@\S+\.\S+$/.test(form.approverEmail.trim())) return setError('Choose the business sponsor (name and a valid email).');
-    if (norm(form.approverEmail) === norm(ticket.requester)) return setError('The approver must be someone other than the person who raised this request.');
-    if (norm(form.approverEmail) === norm(me.email)) return setError('You cannot approve your own request. Choose the business sponsor.');
+  const send = async () => {
+    if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) return setError('Choose the business sponsor (name and a valid email).');
+    if (norm(email) === norm(ticket.requester)) return setError('The approver must be someone other than the person who raised this request.');
+    if (norm(email) === norm(me.email)) return setError('You cannot approve your own request. Choose the business sponsor.');
     setSaving(true);
     setError('');
     try {
+      await beforeSend?.();
+      const form = { requestType: typeLabel(typeKey || ticket.type), item: ticket.title, costText: '', notes: '', approverName: name, approverEmail: email };
       const res = await createApproval({ ticket, clientName: client?.name, ...form }, me);
-      setOpen(false);
-      if (res.emailed) {
-        toast(`Approval request emailed to ${form.approverEmail}.`);
-      } else {
-        setFallback({ id: res.token, ...form, ticketRef: ticketRef(ticket), ticketTitle: ticket.title, requestedByName: me.name, reason: res.emailError });
-      }
+      if (res.emailed) toast(`Sent to ${name} for approval.`);
+      else onFallback?.({ id: res.token, ...form, ticketRef: ticketRef(ticket), ticketTitle: ticket.title, requestedByName: me.name, reason: res.emailError });
     } catch (err) {
       console.error(err);
-      setError('Could not create the approval request. Please try again.');
-    } finally {
+      setError('Could not send for approval. Please try again.');
       setSaving(false);
     }
   };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <SponsorPicker
+        candidates={candidates}
+        name={name}
+        email={email}
+        onPick={(c) => { setName(c.name); setEmail(c.email); setError(''); }}
+        onName={(v) => { setName(v); setEmail(''); }}
+        onEmail={setEmail}
+      />
+      {candidates.length === 0 && (
+        <p className="text-xs text-slate-500">No registered people for this company yet — type the sponsor’s name and email. Tick <strong>Business sponsor</strong> on people in Users &amp; access so they are suggested here.</p>
+      )}
+      {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-primary" disabled={saving} onClick={send}>
+          <Icon name="send" className="h-4 w-4" /> {saving ? 'Sending…' : sendLabel}
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// Shown only if the automatic email could not be sent.
+export function ApprovalFallbackModal({ fallback, onClose }) {
+  const toast = useToast();
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); toast('Link copied to clipboard.'); } catch { window.prompt('Copy this link:', text); }
+  };
+  return (
+    <Modal
+      open={!!fallback}
+      title="Approval created — send it manually"
+      subtitle="The automatic email could not be sent, but the approval link works."
+      onClose={onClose}
+      footer={<button type="button" className="btn btn-primary" onClick={onClose}>Done</button>}
+    >
+      {fallback && (
+        <div className="flex flex-col gap-3 text-sm">
+          <p className="text-slate-600 dark:text-slate-300">Send this link to <strong>{fallback.approverEmail}</strong>. They can approve or reject without logging in.</p>
+          <div className="flex gap-2">
+            <input readOnly className="input font-mono text-xs" value={approvalUrl(fallback.id)} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn btn-secondary" onClick={() => copy(approvalUrl(fallback.id))}><Icon name="copy" className="h-4 w-4" /></button>
+          </div>
+          <a className="btn btn-primary self-start" href={mailtoFor(fallback)}><Icon name="mail" className="h-4 w-4" /> Open in my email app</a>
+          {fallback.reason && <p className="text-xs text-slate-400">Server message: {fallback.reason}</p>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export default function ApprovalPanel({ ticket, approvals, client, onFallback }) {
+  const { me } = useAuth();
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
 
   const copy = async (text) => {
     try {
@@ -177,26 +215,29 @@ export default function ApprovalPanel({ ticket, approvals, client, highlight, st
   };
 
   const hasPending = approvals.some((a) => a.status === 'pending');
+  const hasApproved = approvals.some((a) => a.status === 'approved');
+  const showSender = !hasPending && (asking || (!hasApproved && approvals.length === 0));
 
   return (
-    <div className={`card flex flex-col gap-3 p-5 ${highlight && approvals.length === 0 ? 'ring-2 ring-fuchsia-200 dark:ring-fuchsia-500/30' : ''}`}>
+    <div className={`card flex flex-col gap-3 p-5 ${approvals.length === 0 ? 'ring-2 ring-fuchsia-200 dark:ring-fuchsia-500/30' : ''}`}>
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-          <Icon name="approval" className="h-4 w-4 text-fuchsia-500" /> Approvals
+          <Icon name="approval" className="h-4 w-4 text-fuchsia-500" /> Business sponsor approval
         </p>
-        {!hasPending && (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={startRequest}>
-            <Icon name="plus" className="h-3.5 w-3.5" /> Request
+        {!hasPending && !showSender && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking(true)}>
+            <Icon name="plus" className="h-3.5 w-3.5" /> Ask again
           </button>
         )}
       </div>
 
-      {approvals.length === 0 && (
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          {highlight
-            ? 'Needs sign-off? Send it to the company’s business sponsor before going ahead.'
-            : 'Need sign-off on a purchase, software or access? Send it to the business sponsor.'}
-        </p>
+      {showSender && (
+        <>
+          <p className="text-sm text-slate-500 dark:text-slate-400">This request needs the business sponsor’s approval. They will see the request exactly as the user wrote it.</p>
+          <ApprovalSender ticket={ticket} client={client} onFallback={onFallback}>
+            {asking && <button type="button" className="btn btn-ghost" onClick={() => setAsking(false)}>Cancel</button>}
+          </ApprovalSender>
+        </>
       )}
 
       {approvals.map((a) => (
@@ -229,76 +270,6 @@ export default function ApprovalPanel({ ticket, approvals, client, highlight, st
           )}
         </div>
       ))}
-
-      <Modal
-        open={open}
-        title="Request approval"
-        subtitle="The business sponsor gets an email with everything they need and Approve / Reject buttons. No login needed."
-        onClose={() => setOpen(false)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="button" className="btn btn-primary" disabled={saving} onClick={submit}>
-              <Icon name="send" className="h-4 w-4" /> {saving ? 'Sending…' : 'Send for approval'}
-            </button>
-          </>
-        }
-      >
-        {form && (
-          <div className="flex flex-col gap-4">
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              Type of request
-              <select className="input" value={form.requestType} onChange={set('requestType')}>
-                {APPROVAL_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              What needs approval?
-              <input className="input" maxLength={160} value={form.item} onChange={set('item')} placeholder="e.g. Replacement battery for Dell Latitude 5420 · Install Adobe Acrobat Pro" />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              <span>Details for the sponsor <span className="font-normal text-slate-400">(why it is needed, options, supplier, timing)</span></span>
-              <textarea rows={4} className="input" value={form.notes} onChange={set('notes')} placeholder="Battery health is at 41%, so the laptop only lasts an hour. Original Dell part, delivered in 3 days, 12-month warranty." />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              <span>Cost <span className="font-normal text-slate-400">(optional — leave empty if there is no cost)</span></span>
-              <input className="input" maxLength={120} value={form.costText} onChange={set('costText')} placeholder="e.g. MYR 280 incl. delivery · MYR 85 per user per month" />
-            </label>
-            <SponsorPicker
-              candidates={candidates}
-              name={form.approverName}
-              email={form.approverEmail}
-              onPick={(c) => setForm((f) => ({ ...f, approverName: c.name, approverEmail: c.email }))}
-              onName={(v) => setForm((f) => ({ ...f, approverName: v, approverEmail: '' }))}
-              onEmail={(v) => setForm((f) => ({ ...f, approverEmail: v }))}
-            />
-            {candidates.length === 0 && (
-              <p className="text-xs text-slate-500">No registered people for this company yet — type the sponsor’s name and email. Mark people as <strong>Business sponsor</strong> in Users &amp; access so they are suggested here.</p>
-            )}
-            {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
-          </div>
-        )}
-      </Modal>
-
-      <Modal
-        open={!!fallback}
-        title="Approval created — send it manually"
-        subtitle="The automatic email could not be sent, but the approval link works."
-        onClose={() => setFallback(null)}
-        footer={<button type="button" className="btn btn-primary" onClick={() => setFallback(null)}>Done</button>}
-      >
-        {fallback && (
-          <div className="flex flex-col gap-3 text-sm">
-            <p className="text-slate-600 dark:text-slate-300">Send this link to <strong>{fallback.approverEmail}</strong>. They can approve or reject without logging in.</p>
-            <div className="flex gap-2">
-              <input readOnly className="input font-mono text-xs" value={approvalUrl(fallback.id)} onFocus={(e) => e.target.select()} />
-              <button type="button" className="btn btn-secondary" onClick={() => copy(approvalUrl(fallback.id))}><Icon name="copy" className="h-4 w-4" /></button>
-            </div>
-            <a className="btn btn-primary self-start" href={mailtoFor(fallback)}><Icon name="mail" className="h-4 w-4" /> Open in my email app</a>
-            {fallback.reason && <p className="text-xs text-slate-400">Server message: {fallback.reason}</p>}
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

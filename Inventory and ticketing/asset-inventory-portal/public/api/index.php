@@ -744,15 +744,16 @@ switch ($action) {
             'intro' => 'Hi ' . (($a['approverName'] ?? '') ?: 'there') . ",\n" . ($a['requestedByName'] ?? 'Our IT technician') . ' is asking for your approval' . ($forWho ? " on behalf of {$forWho}" : '') . '. Everything you need is below — just press Approve or Reject.',
             'rows' => array_filter([
                 'Request type' => $type,
-                'What' => (string) $a['item'],
-                'Cost' => $cost ?: 'No cost involved',
-                'Requested for' => $forWho,
+                'Request' => (string) $a['item'],
+                'Cost' => $cost, // only shown on older requests that had one
+                'Requested by' => $forWho,
                 'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
                 'IT technician' => (string) ($a['requestedByName'] ?? ''),
             ]),
-            'quote' => trim((string) ($a['notes'] ?? '')) !== ''
-                ? (string) $a['notes']
-                : mb_strimwidth((string) ($a['ticketDescription'] ?? ''), 0, 1200, '…'),
+            // What the user wrote when raising the request.
+            'quote' => trim((string) ($a['ticketDescription'] ?? '')) !== ''
+                ? mb_strimwidth((string) $a['ticketDescription'], 0, 1500, '…')
+                : (string) ($a['notes'] ?? ''),
             'button' => ['label' => '✓  Approve', 'url' => $url . '?d=approve'],
             'buttonColor' => '#059669',
             'secondary' => ['label' => '✕  Reject', 'url' => $url . '?d=reject'],
