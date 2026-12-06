@@ -248,9 +248,6 @@ if ($action === 'register') {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         fail('Method not allowed.', 405);
     }
-    if (!RateLimit::hit('register', $ip, 5, 3600)) {
-        fail('Too many sign-up attempts. Please try again later.', 429);
-    }
     $name = trim(preg_replace('/\s+/', ' ', (string) ($body['name'] ?? '')));
     $email = strtolower(trim((string) ($body['email'] ?? '')));
     $company = trim(preg_replace('/\s+/', ' ', (string) ($body['company'] ?? '')));
@@ -272,6 +269,11 @@ if ($action === 'register') {
         $phone = mb_substr($phone, 0, 40);
     }
 
+    // Counted only for well-formed sign-ups; generous because a whole office
+    // often shares one IP address on launch day.
+    if (!RateLimit::hit('register', $ip, 40, 3600)) {
+        fail('Too many sign-ups from this network. Please try again in an hour.', 429);
+    }
     $clients = array_values(array_filter($fb->listDocs('clients'), fn ($c) => ($c['active'] ?? true) !== false));
     $match = CompanyMatch::match($company, $email, $clients);
 
