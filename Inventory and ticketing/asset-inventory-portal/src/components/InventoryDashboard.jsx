@@ -11,7 +11,7 @@ import { useClientEmployees } from '../hooks/useClientEmployees';
 import { PERMISSIONS } from '../roleConstants';
 import { CATEGORIES, STATUSES } from '../constants';
 import { assetSummary, warrantyState } from '../lib/assetStats';
-import { exportAssetsPDF, exportAssetsXLSX } from '../lib/assetExport';
+import { exportAssetsCSV, exportAssetsPDF, exportAssetsXLSX } from '../lib/assetExport';
 import { subscribeVaultRequests } from '../lib/vault';
 import { CATEGORY_ICONS } from './icons';
 import DonutChart from './DonutChart';
@@ -207,6 +207,7 @@ export default function InventoryDashboard() {
                 options={[
                   { label: 'Excel (.xlsx)', onSelect: () => exportAssetsXLSX(assets, reportBase) },
                   { label: 'PDF', onSelect: () => exportAssetsPDF(assets, reportBase, company?.name) },
+                  { label: 'CSV', onSelect: () => exportAssetsCSV(assets, reportBase) },
                 ]}
               />
             )}
