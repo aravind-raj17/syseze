@@ -115,7 +115,7 @@ export default function Dashboard() {
             <Kpi label="Open tickets" value={k.open} icon="ticket" tone="indigo" onClick={() => navigate('/tickets?view=open')} sub={`${k.unassigned} unassigned`} />
             <Kpi label="Overdue" value={k.overdue} icon="clock" tone="red" onClick={() => navigate('/tickets?view=open')} />
             <Kpi label="Awaiting approval" value={pendingApprovals} icon="approval" tone="fuchsia" onClick={() => navigate('/approvals')} />
-            <Kpi label="Resolved this month" value={k.resolvedMonth} icon="check" tone="emerald" onClick={() => navigate('/tickets?view=done')} />
+            <Kpi label="Closed this month" value={k.resolvedMonth} icon="check" tone="emerald" onClick={() => navigate('/tickets?view=done')} />
             <Kpi label="Satisfaction" value={k.avg ? `${k.avg.toFixed(1)} ★` : '—'} icon="star" tone="amber" sub={k.ratedCount ? `${k.ratedCount} rating${k.ratedCount === 1 ? '' : 's'} this month` : 'No ratings yet this month'} onClick={() => navigate('/tickets?view=done')} />
           </div>
 
@@ -138,7 +138,7 @@ export default function Dashboard() {
                       <span className="min-w-0 flex-1 truncate font-medium text-slate-900 dark:text-white">{t.title}</span>
                       <span className="hidden text-xs text-slate-500 sm:inline">{clientName(t.clientId)}</span>
                       <TicketPriorityBadge priority={t.priority} />
-                      <TicketStatusBadge status={t.status} />
+                      <TicketStatusBadge status={t.status} resolution={t.resolution} />
                       <span className="w-20 text-right text-xs text-slate-400">{timeAgo(t.updatedAt || t.createdAt)}</span>
                     </button>
                   </li>

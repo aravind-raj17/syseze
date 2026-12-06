@@ -30,7 +30,7 @@ const VIEWS = [
   { key: 'unassigned', label: 'Unassigned', test: (t) => isOpenStatus(t.status) && !t.assignedTo },
   { key: 'open', label: 'All open', test: (t) => isOpenStatus(t.status) },
   { key: 'approval', label: 'Awaiting approval', test: (t) => t.status === 'Awaiting Approval' },
-  { key: 'done', label: 'Resolved & closed', test: (t) => !isOpenStatus(t.status) },
+  { key: 'done', label: 'Closed', test: (t) => !isOpenStatus(t.status) },
   { key: 'all', label: 'Everything', test: () => true },
 ];
 
@@ -277,7 +277,7 @@ export default function TicketList() {
                       <p className="truncate text-xs text-slate-500 dark:text-slate-400">{t.requesterName || t.requester} · {t.category}</p>
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{clientName(t.clientId)}</td>
-                    <td className="px-4 py-3"><TicketStatusBadge status={t.status} /></td>
+                    <td className="px-4 py-3"><TicketStatusBadge status={t.status} resolution={t.resolution} /></td>
                     <td className="px-4 py-3"><TicketPriorityBadge priority={t.priority} /></td>
                     <td className="px-4 py-3">
                       {t.assignedTo ? (

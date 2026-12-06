@@ -40,7 +40,7 @@ export default function RatingCard({ ticket, onReopen }) {
         </span>
         <div>
           <p className="font-semibold text-slate-900 dark:text-white">How did we do?</p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Your request has been resolved. Please rate the support you received.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Your request is complete. Please rate the support you received.</p>
         </div>
       </div>
       <div className="mt-4 flex flex-col gap-3">

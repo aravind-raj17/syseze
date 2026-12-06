@@ -19,6 +19,24 @@ export const OPEN_STATUSES = ['New', 'Processing', 'Awaiting Approval', 'Pending
 export const DONE_STATUSES = ['Solved', 'Closed'];
 export const isOpenStatus = (s) => !DONE_STATUSES.includes(s);
 
+// How a ticket was closed. A technician picks one in the "Close ticket"
+// dialog (status becomes Closed; there is no separate Resolved step).
+// Only `feedback` resolutions get the 1-day-later "rate our support" email.
+export const RESOLUTIONS = [
+  { key: 'completed', label: 'Completed', hint: 'The request was done or the issue is fixed.', feedback: true, tone: 'good' },
+  { key: 'workaround', label: 'Workaround provided', hint: 'Not fully fixed, but the user can carry on working.', feedback: true, tone: 'good' },
+  { key: 'cancelled', label: 'Cancelled', hint: 'The requester no longer needs this.', tone: 'neutral' },
+  { key: 'rejected', label: 'Rejected', hint: 'The approver or business said no.', tone: 'bad' },
+  { key: 'declined', label: 'Declined', hint: 'Out of scope or against policy; we will not do this.', tone: 'bad' },
+  { key: 'duplicate', label: 'Duplicate', hint: 'Already being handled in another ticket.', tone: 'neutral' },
+  { key: 'cannot_reproduce', label: 'Cannot reproduce', hint: 'We could not find a problem.', tone: 'neutral' },
+  { key: 'no_response', label: 'No response from user', hint: 'We asked for information and heard nothing back.', tone: 'neutral' },
+];
+export const resolutionOf = (key) => RESOLUTIONS.find((r) => r.key === key) || null;
+export const resolutionLabel = (key) => resolutionOf(key)?.label || '';
+// Legacy tickets (closed before resolutions existed) count as completed.
+export const wantsFeedback = (ticket) => !ticket.resolution || !!resolutionOf(ticket.resolution)?.feedback;
+
 export const TICKET_CATEGORIES = [
   'Hardware',
   'Software',

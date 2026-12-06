@@ -1,4 +1,5 @@
 import Icon from '../ui/Icon';
+import { resolutionLabel } from '../../ticketConstants';
 
 // Visual progress for a ticket. "Awaiting approval" only appears as a step
 // when the ticket actually went through an approval.
@@ -8,11 +9,11 @@ export default function StatusStepper({ ticket }) {
     { key: 'New', label: 'Submitted' },
     { key: 'Processing', label: 'In progress' },
     ...(withApproval ? [{ key: 'Awaiting Approval', label: 'Approval' }] : []),
-    { key: 'Solved', label: 'Resolved' },
-    { key: 'Closed', label: 'Closed' },
+    { key: 'Closed', label: ticket.status === 'Closed' && ticket.resolution ? resolutionLabel(ticket.resolution) : 'Closed' },
   ];
   const orderOf = (s) => {
     if (s === 'Pending') return steps.findIndex((x) => x.key === 'Processing');
+    if (s === 'Solved') return steps.length - 1;
     const i = steps.findIndex((x) => x.key === s);
     return i === -1 ? 0 : i;
   };

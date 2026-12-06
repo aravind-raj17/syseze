@@ -1,4 +1,4 @@
-import { statusLabel } from '../ticketConstants';
+import { resolutionOf, statusLabel } from '../ticketConstants';
 
 const STYLES = {
   New: ['bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-400/20', 'bg-sky-500'],
@@ -8,13 +8,16 @@ const STYLES = {
   Solved: ['bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/20', 'bg-emerald-500'],
   Closed: ['bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-700/50 dark:text-slate-300 dark:ring-slate-400/20', 'bg-slate-400'],
 };
+const TONE_DOT = { good: 'bg-emerald-500', bad: 'bg-red-500', neutral: 'bg-slate-400' };
 
-export default function TicketStatusBadge({ status }) {
+// Closed tickets show how they were closed: "Closed · Duplicate".
+export default function TicketStatusBadge({ status, resolution }) {
   const [cls, dot] = STYLES[status] || STYLES.New;
+  const res = status === 'Closed' ? resolutionOf(resolution) : null;
   return (
     <span className={`chip ring-1 ring-inset ${cls}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-      {statusLabel(status)}
+      <span className={`h-1.5 w-1.5 rounded-full ${res ? TONE_DOT[res.tone] : dot}`} />
+      {statusLabel(status)}{res ? ` · ${res.label}` : ''}
     </span>
   );
 }

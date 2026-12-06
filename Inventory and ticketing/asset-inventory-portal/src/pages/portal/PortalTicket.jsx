@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTicket } from '../../hooks/useTicket';
 import { useTicketComments } from '../../hooks/useTicketComments';
 import { addComment, deleteComment, reopenTicket, updateComment } from '../../lib/tickets';
-import { isOpenStatus, statusLabel, ticketRef } from '../../ticketConstants';
+import { isOpenStatus, resolutionOf, statusLabel, ticketRef, wantsFeedback } from '../../ticketConstants';
 import TicketStatusBadge from '../../components/TicketStatusBadge';
 import StatusStepper from '../../components/tickets/StatusStepper';
 import RequesterApprovalCard from '../../components/tickets/RequesterApprovalCard';
@@ -58,7 +58,7 @@ export default function PortalTicket() {
         </button>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="page-title">{ticket.title}</h1>
-          <TicketStatusBadge status={ticket.status} />
+          <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} />
         </div>
         <p className="page-subtitle">{ticketRef(ticket)} · {ticket.category} · opened {fullDate(ticket.createdAt)}</p>
       </div>
@@ -67,7 +67,14 @@ export default function PortalTicket() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_300px]">
         <div className="flex flex-col gap-5">
-          {!open && <RatingCard ticket={ticket} onReopen={() => setReopenOpen(true)} />}
+          {!open && resolutionOf(ticket.resolution) && (
+            <div className="card flex flex-col gap-1 p-5">
+              <p className="font-semibold text-slate-900 dark:text-white">Closed as {resolutionOf(ticket.resolution).label}</p>
+              {ticket.resolutionNote && <p className="text-sm whitespace-pre-wrap text-slate-600 dark:text-slate-300">{ticket.resolutionNote}</p>}
+              {ticket.closedByName && <p className="text-xs text-slate-500">— {ticket.closedByName}</p>}
+            </div>
+          )}
+          {!open && wantsFeedback(ticket) && <RatingCard ticket={ticket} onReopen={() => setReopenOpen(true)} />}
           {open && <RequesterApprovalCard ticket={ticket} />}
 
           <div className="card p-5 sm:p-6">

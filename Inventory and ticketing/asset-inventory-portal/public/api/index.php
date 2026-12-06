@@ -63,6 +63,26 @@ function approvalCost(array $a): string
     return '';
 }
 
+/** How a ticket was closed (mirrors RESOLUTIONS in src/ticketConstants.js). */
+const RESOLUTIONS = [
+    'completed' => ['Completed', true],
+    'workaround' => ['Workaround provided', true],
+    'cancelled' => ['Cancelled', false],
+    'rejected' => ['Rejected', false],
+    'declined' => ['Declined', false],
+    'duplicate' => ['Duplicate', false],
+    'cannot_reproduce' => ['Cannot reproduce', false],
+    'no_response' => ['No response from user', false],
+];
+
+function tsSeconds(mixed $v): int
+{
+    if ($v instanceof \DateTimeInterface) {
+        return $v->getTimestamp();
+    }
+    return is_string($v) && $v !== '' ? (int) strtotime($v) : 0;
+}
+
 function isStaffUser(?array $u): bool
 {
     return $u !== null && in_array($u['role'] ?? '', STAFF_ROLES, true) && ($u['active'] ?? true) !== false;
@@ -258,6 +278,61 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
 // Sends our own branded reset email (from MAIL_FROM via Microsoft 365)
 // instead of Firebase's noreply one. The link opens /reset-password on the
 // portal. Always answers "ok" so it can't be used to discover accounts.
+// ------------------------------------------- public: scheduled jobs
+// Pinged hourly by a GitHub Actions schedule. Takes no input and only does
+// work that is already due, so it is safe to leave unauthenticated:
+//   * "How did we do?" email one day after a ticket is closed as Completed
+//     or Workaround provided (once per closure, never if already rated).
+if ($action === 'scheduled_jobs') {
+    if (!RateLimit::hit('jobs', 'global', 20, 3600)) {
+        respond(['ok' => true, 'skipped' => 'rate']);
+    }
+    $now = time();
+    $sent = 0;
+    $checked = 0;
+    try {
+        foreach ($fb->whereEquals('tickets', 'status', 'Closed', 1000) as $t) {
+            $res = RESOLUTIONS[(string) ($t['resolution'] ?? '')] ?? null;
+            if (!$res || !$res[1] || !empty($t['rating'])) {
+                continue;
+            }
+            $closed = tsSeconds($t['closedAt'] ?? null);
+            if ($closed === 0 || $closed > $now - 86400 || $closed < $now - 14 * 86400) {
+                continue;
+            }
+            if (tsSeconds($t['feedbackRequestedAt'] ?? null) >= $closed) {
+                continue;
+            }
+            $checked++;
+            $requester = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
+            $fb->patchDoc('tickets', $t['id'], ['feedbackRequestedAt' => Firebase::now()]);
+            if (!$requester || ($requester['role'] ?? '') !== 'client' || ($requester['active'] ?? true) === false) {
+                continue;
+            }
+            $ref = ticketRef($t['id']);
+            $name = (string) (($t['requesterName'] ?? '') ?: ($requester['name'] ?? '') ?: $t['requester']);
+            $tech = (string) (($t['closedByName'] ?? '') ?: ($t['assignedToName'] ?? '') ?: 'our technician');
+            $url = $portal . '/portal/tickets/' . $t['id'];
+            if ($safeSend(strtolower((string) $t['requester']), $name, "[{$ref}] How did we do?", Mail::render([
+                'heading' => 'How did we do?',
+                'intro' => "Hi {$name},\nYesterday {$tech} closed your request. Please take a few seconds to rate the support you received — it helps us improve.",
+                'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Outcome' => $res[0]],
+                'button' => ['label' => '★★★★★  Rate our support', 'url' => $url],
+                'secondary' => ['label' => 'Not fixed? Reopen', 'url' => $url],
+            ]))) {
+                $sent++;
+            }
+            if ($sent >= 50) {
+                break;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[portal-api] scheduled_jobs: ' . $e->getMessage());
+        respond(['ok' => false, 'error' => 'Job failed.'], 500);
+    }
+    respond(['ok' => true, 'feedbackDue' => $checked, 'feedbackSent' => $sent]);
+}
+
 if ($action === 'password_reset') {
     $email = strtolower(trim((string) ($body['email'] ?? '')));
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -490,6 +565,29 @@ switch ($action) {
                 if (!$callerIsStaff) {
                     fail('Access denied.', 403);
                 }
+                $res = RESOLUTIONS[(string) ($t['resolution'] ?? '')] ?? null;
+                if ($res) {
+                    // New flow: tell the requester how it ended, right away.
+                    // The rating request follows a day later (scheduled_jobs).
+                    if (($t['status'] ?? '') !== 'Closed' || tsSeconds($t['closeNotifiedAt'] ?? null) >= tsSeconds($t['closedAt'] ?? null)) {
+                        respond(['ok' => true, 'sent' => 0]);
+                    }
+                    $fb->patchDoc('tickets', $ticketId, ['closeNotifiedAt' => Firebase::now()]);
+                    if ($requesterIsClient) {
+                        $good = $res[1];
+                        $tech = (string) (($t['closedByName'] ?? '') ?: ($caller['name'] ?? '') ?: 'Our technician');
+                        $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] " . ($good ? 'Completed' : "Closed ({$res[0]})") . ": {$t['title']}", Mail::render([
+                            'heading' => $good ? 'Your request is complete' : 'Your request has been closed',
+                            'intro' => "Hi {$requesterName},\n{$tech} has closed your request as \u{201C}{$res[0]}\u{201D}. Their note is below.",
+                            'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Outcome' => $res[0], 'Closed by' => $tech],
+                            'quote' => mb_strimwidth((string) ($t['resolutionNote'] ?? ''), 0, 3000, '…'),
+                            'button' => ['label' => 'View your request', 'url' => $clientUrl],
+                            'secondary' => ['label' => $good ? 'Not fixed? Reopen' : 'Still need help? Reopen', 'url' => $clientUrl],
+                        ]), $assigneeEmail ?: null) ? 1 : 0;
+                    }
+                    break;
+                }
+                // Legacy one-step resolve (tickets closed before resolutions existed).
                 if (!in_array($t['status'] ?? '', ['Solved', 'Closed'], true) || !empty($t['feedbackRequestedAt']) || !empty($t['rating'])) {
                     respond(['ok' => true, 'sent' => 0]);
                 }

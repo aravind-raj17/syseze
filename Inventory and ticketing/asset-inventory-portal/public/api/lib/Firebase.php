@@ -164,6 +164,25 @@ final class Firebase
         return $out;
     }
 
+    /** Documents in $collection where string $field == $value (up to $limit). */
+    public function whereEquals(string $collection, string $field, string $value, int $limit = 500): array
+    {
+        $res = $this->http('POST', $this->docsBase() . ':runQuery', json_encode([
+            'structuredQuery' => [
+                'from' => [['collectionId' => $collection]],
+                'where' => ['fieldFilter' => ['field' => ['fieldPath' => $field], 'op' => 'EQUAL', 'value' => ['stringValue' => $value]]],
+                'limit' => $limit,
+            ],
+        ]));
+        $out = [];
+        foreach ($res as $row) {
+            if (!empty($row['document'])) {
+                $out[] = array_merge(['id' => basename($row['document']['name'])], self::decodeFields($row['document']['fields'] ?? []));
+            }
+        }
+        return $out;
+    }
+
     /** First document in $collection where $field == $value, or null. */
     public function findOne(string $collection, string $field, string $value): ?array
     {

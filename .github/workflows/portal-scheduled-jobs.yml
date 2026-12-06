@@ -1,0 +1,21 @@
+name: Portal Scheduled Jobs
+
+# Hourly ping that lets the Service Desk send emails that are due later,
+# e.g. the "How did we do?" feedback request one day after a ticket is
+# closed. The endpoint takes no input and only does work already due.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run due jobs
+        run: |
+          out=$(curl -sS --max-time 120 -X POST -H 'Content-Type: application/json' -d '{}' \
+            'https://tickets.syseze.com/api/index.php?action=scheduled_jobs')
+          echo "$out"
+          echo "$out" | grep -q '"ok":true'

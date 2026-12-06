@@ -7,19 +7,20 @@ import { useClientAssets } from '../hooks/useClientAssets';
 import { useUsers } from '../hooks/useUsers';
 import { useTicketApprovals } from '../hooks/useApprovals';
 import { useAuth } from '../auth/AuthContext';
-import { addComment, assignTicket, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
+import { addComment, assignTicket, closeTicket, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
 import { syncTicketWithApproval } from '../lib/approvals';
 import { PERMISSIONS } from '../roleConstants';
 import {
   APPROVAL_HINT_CATEGORIES,
   IMPACT_LEVELS,
   REQUEST_SOURCES,
+  OPEN_STATUSES,
   TICKET_CATEGORIES,
-  TICKET_STATUSES,
   URGENCY_LEVELS,
   computePriority,
   isOpenStatus,
   isOverdue,
+  resolutionOf,
   statusLabel,
   ticketRef,
 } from '../ticketConstants';
@@ -29,6 +30,7 @@ import StatusStepper from '../components/tickets/StatusStepper';
 import Conversation, { fullDate } from '../components/tickets/Conversation';
 import ReplyBox from '../components/tickets/ReplyBox';
 import ApprovalPanel from '../components/tickets/ApprovalPanel';
+import CloseTicketDialog from '../components/tickets/CloseTicketDialog';
 import StarRating from '../components/ui/StarRating';
 import Avatar from '../components/ui/Avatar';
 import Icon from '../components/ui/Icon';
@@ -51,6 +53,7 @@ export default function TicketDetail() {
   const [tab, setTab] = useState('conversation');
   const [showActivity, setShowActivity] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   const syncing = useRef(false);
 
   const staff = useMemo(() => users.filter((u) => STAFF.includes(u.role) && u.active !== false), [users]);
@@ -93,6 +96,16 @@ export default function TicketDetail() {
   };
 
   const setStatus = (status) => run(() => updateTicketStatus(ticket, status, me.email), `Status set to ${statusLabel(status)}.`);
+  const doClose = async (values) => {
+    await closeTicket(ticket, values, me);
+    setCloseOpen(false);
+    toast(`Ticket closed as ${resolutionOf(values.resolution)?.label}.`);
+  };
+  const onStatusPick = (value) => (value === '__close' ? setCloseOpen(true) : setStatus(value));
+  // Working states a technician can move between; finishing always goes
+  // through the Close dialog. "Awaiting approval" is set by the approval flow.
+  const statusOptions = OPEN_STATUSES.filter((s) => (s !== 'Awaiting Approval' || ticket.status === s) && (open || s !== 'New'));
+  const resolution = resolutionOf(ticket.resolution);
   const assignTo = (email) => {
     const person = staff.find((s) => s.email === email);
     return run(() => assignTicket(ticket, { email, name: person?.name || email }, me.email), email ? `Assigned to ${person?.name || email}.` : 'Unassigned.');
@@ -112,7 +125,7 @@ export default function TicketDetail() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">{ticketRef(ticket)}</span>
-              <TicketStatusBadge status={ticket.status} />
+              <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} />
               <TicketPriorityBadge priority={ticket.priority} />
               {overdue && <span className="chip bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300">Overdue</span>}
             </div>
@@ -138,14 +151,9 @@ export default function TicketDetail() {
                 <Icon name="clock" className="h-4 w-4" /> Waiting on user
               </button>
             )}
-            {open && (
-              <button type="button" disabled={busy} className="btn btn-success" onClick={() => setStatus('Solved')}>
-                <Icon name="check" className="h-4 w-4" /> Resolve
-              </button>
-            )}
-            {ticket.status === 'Solved' && (
-              <button type="button" disabled={busy} className="btn btn-primary" onClick={() => setStatus('Closed')}>
-                <Icon name="lock" className="h-4 w-4" /> Close ticket
+            {(open || ticket.status === 'Solved') && (
+              <button type="button" disabled={busy} className="btn btn-success" onClick={() => setCloseOpen(true)}>
+                <Icon name="check" className="h-4 w-4" /> Close ticket
               </button>
             )}
             {!open && (
@@ -162,8 +170,20 @@ export default function TicketDetail() {
       {ticket.status === 'Solved' && (
         <p className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
           <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
-          The requester has been emailed a 5-star feedback request. Close the ticket once you have confirmed everything works.
+          This ticket was resolved under the old two-step process. Use Close ticket to finish it with a resolution.
         </p>
+      )}
+      {ticket.status === 'Closed' && resolution && (
+        <div className={`flex items-start gap-3 rounded-xl px-4 py-3 text-sm ${resolution.tone === 'good' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-100' : resolution.tone === 'bad' ? 'bg-red-50 text-red-900 dark:bg-red-500/10 dark:text-red-100' : 'bg-slate-100 text-slate-800 dark:bg-slate-800/70 dark:text-slate-100'}`}>
+          <Icon name={resolution.tone === 'good' ? 'check' : 'lock'} className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <p className="font-semibold">Closed as {resolution.label}{ticket.closedByName ? ` by ${ticket.closedByName}` : ''}{ticket.closedAt ? ` · ${fullDate(ticket.closedAt)}` : ''}</p>
+            {ticket.resolutionNote && <p className="mt-1 whitespace-pre-wrap opacity-90">{ticket.resolutionNote}</p>}
+            {resolution.feedback && !ticket.rating && (
+              <p className="mt-1 text-xs opacity-75">{ticket.feedbackRequestedAt ? 'Feedback request sent to the requester.' : 'A feedback request will be emailed to the requester one day after closing.'}</p>
+            )}
+          </div>
+        </div>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_340px]">
@@ -240,8 +260,10 @@ export default function TicketDetail() {
               </select>
             </SidebarField>
             <SidebarField label="Status">
-              <select className="input" value={ticket.status} disabled={busy} onChange={(e) => setStatus(e.target.value)}>
-                {TICKET_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+              <select className="input" value={ticket.status} disabled={busy} onChange={(e) => onStatusPick(e.target.value)}>
+                {!open && <option value={ticket.status} disabled>{statusLabel(ticket.status)}{resolution ? ` · ${resolution.label}` : ''}</option>}
+                {statusOptions.map((s) => <option key={s} value={s}>{!open ? `Reopen as ${statusLabel(s).toLowerCase()}` : statusLabel(s)}</option>)}
+                {(open || ticket.status === 'Solved') && <option value="__close">Close ticket…</option>}
               </select>
             </SidebarField>
           </div>
@@ -310,6 +332,8 @@ export default function TicketDetail() {
           </div>
         </aside>
       </div>
+
+      {closeOpen && <CloseTicketDialog open ticket={ticket} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
     </div>
   );
 }

@@ -139,10 +139,13 @@ service cloud.firestore {
     }
 
     // A requester may: touch updatedAt (when replying), rate a resolved
-    // ticket once (1-5 stars), or reopen a resolved/closed ticket.
+    // ticket once (1-5 stars), or reopen a resolved/closed ticket (which
+    // clears how it was closed).
     function clientTicketUpdateOk() {
       let d = request.resource.data;
-      return changedKeys().hasOnly(['updatedAt', 'rating', 'feedback', 'feedbackAt', 'status', 'solvedAt', 'closedAt'])
+      return changedKeys().hasOnly(['updatedAt', 'rating', 'feedback', 'feedbackAt', 'status', 'solvedAt', 'closedAt', 'resolution', 'resolutionNote'])
+        && (!changedKeys().hasAny(['resolution', 'resolutionNote'])
+          || (d.status == 'Processing' && d.get('resolution', null) == null && d.get('resolutionNote', null) == null))
         && (!changedKeys().hasAny(['rating', 'feedback', 'feedbackAt'])
           || (resource.data.status in ['Solved', 'Closed']
             && resource.data.get('rating', null) == null

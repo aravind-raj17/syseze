@@ -12,7 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { computePriority, statusLabel } from '../ticketConstants';
+import { computePriority, resolutionLabel, statusLabel } from '../ticketConstants';
 import { notify } from './api';
 import { getTicketSettings, resolveAutoAssignee } from './settings';
 
@@ -182,6 +182,10 @@ export async function updateTicketStatus(ticket, newStatus, changedBy, { note } 
   if (newStatus !== 'Solved' && newStatus !== 'Closed') {
     patch.solvedAt = null;
     patch.closedAt = null;
+    if (ticket?.resolution) {
+      patch.resolution = null;
+      patch.resolutionNote = null;
+    }
   }
   await updateDoc(doc(db, 'tickets', ticketId), patch);
   await addComment(ticketId, {
@@ -196,6 +200,40 @@ export async function updateTicketStatus(ticket, newStatus, changedBy, { note } 
   } else if (newStatus === 'Processing' && ticket?.status && ticket.status !== 'New' && ticket.status !== 'Awaiting Approval' && ticket.status !== 'Pending') {
     notify('ticket_reopened', { ticketId });
   }
+}
+
+// The technician's single way to finish a ticket: pick a resolution and
+// explain it. The note is posted to the conversation (emailed with the
+// closure notice, not as a separate reply) and the ticket goes to Closed.
+export async function closeTicket(ticket, { resolution, note }, actor) {
+  const label = resolutionLabel(resolution);
+  const now = serverTimestamp();
+  await updateDoc(doc(db, 'tickets', ticket.id), {
+    status: 'Closed',
+    resolution,
+    resolutionNote: note.trim().slice(0, 5000),
+    closedAt: now,
+    solvedAt: ticket.solvedAt || now,
+    closedBy: actor.email,
+    closedByName: actor.name || actor.email,
+    updatedAt: now,
+  });
+  await addComment(ticket.id, {
+    type: 'followup',
+    content: `${label}: ${note.trim().slice(0, 5000)}`,
+    authorEmail: actor.email,
+    authorName: actor.name || actor.email,
+    visibility: 'public',
+    requesterUid: ticket.requesterUid || null,
+  }, { silent: true });
+  await addComment(ticket.id, {
+    type: 'system',
+    content: `Closed as ${label} by ${actor.name || actor.email}.`,
+    authorEmail: actor.email,
+    visibility: 'public',
+    requesterUid: ticket.requesterUid || null,
+  }, { touch: false });
+  notify('ticket_closed', { ticketId: ticket.id });
 }
 
 // Client "Not fixed? Reopen" — rules allow only Solved/Closed → Processing.
@@ -243,7 +281,7 @@ export function subscribeTicketComments(ticketId, onData, { clientUid } = {}) {
 }
 
 // `visibility`: 'public' (requester can see it) or 'internal' (staff only).
-export async function addComment(ticketId, { type = 'followup', content, authorEmail, authorName, visibility = 'public', requesterUid }, { touch = true } = {}) {
+export async function addComment(ticketId, { type = 'followup', content, authorEmail, authorName, visibility = 'public', requesterUid }, { touch = true, silent = false } = {}) {
   let reqUid = requesterUid;
   if (reqUid === undefined) {
     try {
@@ -266,7 +304,7 @@ export async function addComment(ticketId, { type = 'followup', content, authorE
   if (touch) {
     await updateDoc(doc(db, 'tickets', ticketId), { updatedAt: serverTimestamp() }).catch(() => {});
   }
-  if (type === 'followup') notify('comment_added', { ticketId, commentId: ref_.id });
+  if (type === 'followup' && !silent) notify('comment_added', { ticketId, commentId: ref_.id });
   return ref_.id;
 }
 

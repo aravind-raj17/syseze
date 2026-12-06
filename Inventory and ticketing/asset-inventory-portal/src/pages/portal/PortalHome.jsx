@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useTickets } from '../../hooks/useTickets';
-import { CATEGORY_META, isOpenStatus, ticketRef } from '../../ticketConstants';
+import { CATEGORY_META, isOpenStatus, ticketRef, wantsFeedback } from '../../ticketConstants';
 import TicketStatusBadge from '../../components/TicketStatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
 import Icon from '../../components/ui/Icon';
@@ -23,7 +23,7 @@ export default function PortalHome() {
 
   const open = useMemo(() => tickets.filter((t) => isOpenStatus(t.status)), [tickets]);
   const done = useMemo(() => tickets.filter((t) => !isOpenStatus(t.status)), [tickets]);
-  const toRate = done.filter((t) => !t.rating);
+  const toRate = done.filter((t) => !t.rating && wantsFeedback(t));
   const awaitingApproval = open.filter((t) => t.status === 'Awaiting Approval');
   const list = tab === 'open' ? open : done;
 
@@ -45,7 +45,7 @@ export default function PortalHome() {
           {[
             ['Open', open.length],
             ['Pending approval', awaitingApproval.length],
-            ['Resolved', done.length],
+            ['Closed', done.length],
             ['To rate', toRate.length],
           ].map(([label, n]) => (
             <div key={label} className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur">
@@ -63,7 +63,7 @@ export default function PortalHome() {
           </span>
           <span className="flex-1">
             <span className="block text-sm font-semibold text-slate-900 dark:text-white">Rate your recent support</span>
-            <span className="block text-sm text-slate-500 dark:text-slate-400">&ldquo;{toRate[0].title}&rdquo; was resolved. It takes 5 seconds.</span>
+            <span className="block text-sm text-slate-500 dark:text-slate-400">&ldquo;{toRate[0].title}&rdquo; is complete. It takes 5 seconds.</span>
           </span>
           <Icon name="chevronRight" className="h-5 w-5 text-slate-400" />
         </button>
@@ -73,7 +73,7 @@ export default function PortalHome() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">My requests</h2>
           <div className="flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
-            {[['open', `Open (${open.length})`], ['done', `Resolved (${done.length})`]].map(([k, l]) => (
+            {[['open', `Open (${open.length})`], ['done', `Closed (${done.length})`]].map(([k, l]) => (
               <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${tab === k ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'}`}>
                 {l}
               </button>
@@ -86,8 +86,8 @@ export default function PortalHome() {
         ) : list.length === 0 ? (
           <EmptyState
             icon={tab === 'open' ? 'sparkles' : 'check'}
-            title={tab === 'open' ? 'All clear — no open requests' : 'No resolved requests yet'}
-            body={tab === 'open' ? 'When something needs fixing, report it here and track every step.' : 'Requests we have resolved for you will appear here.'}
+            title={tab === 'open' ? 'All clear — no open requests' : 'No closed requests yet'}
+            body={tab === 'open' ? 'When something needs fixing, report it here and track every step.' : 'Requests we have finished for you will appear here.'}
             action={tab === 'open' && <button type="button" onClick={() => navigate('/portal/new')} className="btn btn-primary"><Icon name="plus" className="h-4 w-4" /> Report an issue</button>}
           />
         ) : (
@@ -99,7 +99,7 @@ export default function PortalHome() {
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="truncate font-medium text-slate-900 dark:text-white">{t.title}</span>
-                      <TicketStatusBadge status={t.status} />
+                      <TicketStatusBadge status={t.status} resolution={t.resolution} />
                     </span>
                     <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
                       {ticketRef(t)} · {t.category} · updated {timeAgo(t.updatedAt || t.createdAt)}
