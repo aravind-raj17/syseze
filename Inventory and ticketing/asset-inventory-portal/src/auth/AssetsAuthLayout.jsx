@@ -29,7 +29,7 @@ function AssetTag() {
       <div className="mt-3 flex h-9 items-stretch gap-[2px]" aria-hidden="true">
         {BARS.map((w, i) => <span key={i} className="bg-slate-900" style={{ width: w * 2 }} />)}
       </div>
-      <p className="mt-1 font-mono text-[10px] tracking-[0.3em] text-slate-500">0142 · CMAT · 2026</p>
+      <p className="mt-1 font-mono text-[10px] tracking-[0.3em] text-slate-500">0142 · IT ASSET · 2026</p>
     </div>
   );
 }
