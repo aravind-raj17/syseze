@@ -2,6 +2,22 @@ import { useEffect, useState } from 'react';
 import { useStaffUsers } from '../hooks/useUsers';
 import Modal from './ui/Modal';
 
+// Personal mail providers can never be a company domain (anyone can sign up).
+const FREE_MAIL = ['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'passmail.net', 'gmx.com', 'zoho.com', 'yandex.com', 'mail.com', 'msn.com'];
+const DOMAIN_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+/** "Acme.com, @acme.com.my" -> { list: ['acme.com', 'acme.com.my'], bad: [] } */
+function parseDomains(text) {
+  const list = [];
+  const bad = [];
+  for (const raw of (text || '').toLowerCase().split(/[\s,;]+/).filter(Boolean)) {
+    const d = raw.replace(/^@/, '');
+    if (!DOMAIN_RE.test(d) || FREE_MAIL.includes(d)) bad.push(raw);
+    else if (!list.includes(d)) list.push(d);
+  }
+  return { list, bad };
+}
+
 export default function ClientFormDialog({ open, title, initialValues, saving, onSave, onClose }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState('');
@@ -22,12 +38,15 @@ export default function ClientFormDialog({ open, title, initialValues, saving, o
   const handleSave = () => {
     if (!values.name.trim() || !values.code.trim()) return setError('Company name and code are required.');
     if (values.approverEmail && !/^\S+@\S+\.\S+$/.test(values.approverEmail.trim())) return setError('Approver email looks invalid.');
+    const domains = parseDomains(values.emailDomains);
+    if (domains.bad.length) return setError(`These can't be used as company email domains: ${domains.bad.join(', ')}. Use the company's own domain, e.g. acme.com (not Gmail, Outlook.com and similar).`);
     const person = staff.find((s) => s.email === values.defaultAssigneeEmail);
     onSave({
       ...values,
       defaultAssigneeEmail: values.defaultAssigneeEmail || '',
       defaultAssigneeName: person?.name || '',
       approverEmail: (values.approverEmail || '').trim().toLowerCase(),
+      emailDomains: domains.list.join(', '),
     });
   };
 
@@ -72,6 +91,9 @@ export default function ClientFormDialog({ open, title, initialValues, saving, o
                 <Field label="Approver name" hint="Who signs off on costs (e.g. office manager)."><input className="input" value={values.approverName || ''} onChange={set('approverName')} /></Field>
                 <Field label="Approver email"><input type="email" className="input" value={values.approverEmail || ''} onChange={set('approverEmail')} /></Field>
               </div>
+              <Field label="Email domains" hint="Comma-separated. Emails to IT support from these domains become tickets for this company automatically (when “Tickets from email” is on in Settings). People with a portal login for this company are recognised anyway.">
+                <input className="input" placeholder="e.g. acme.com, acme.com.my" value={values.emailDomains || ''} onChange={set('emailDomains')} />
+              </Field>
             </div>
           </div>
           {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}

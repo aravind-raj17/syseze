@@ -19,6 +19,7 @@ declare(strict_types=1);
 use Syseze\PortalApi\CompanyMatch;
 use Syseze\PortalApi\Config;
 use Syseze\PortalApi\Firebase;
+use Syseze\PortalApi\Inbox;
 use Syseze\PortalApi\Mail;
 use Syseze\PortalApi\RateLimit;
 use Syseze\PortalApi\Vault;
@@ -139,6 +140,7 @@ require $autoload;
 require __DIR__ . '/lib/Firebase.php';
 require __DIR__ . '/lib/Mail.php';
 require __DIR__ . '/lib/CompanyMatch.php';
+require __DIR__ . '/lib/Inbox.php';
 
 $raw = file_get_contents('php://input', false, null, 0, 65536) ?: '';
 $body = json_decode($raw, true);
@@ -216,6 +218,43 @@ $assignRef = function (array $t) use ($fb, $companyPrefix): string {
         error_log('[portal-api] assignRef: ' . $e->getMessage());
         return ticketRef((string) $t['id']);
     }
+};
+
+// ----------------------------------------------- email -> tickets (shared)
+// An admin turns this on in Settings and names the IT support mailbox. The
+// server reads that mailbox through Microsoft Graph (Mail.ReadWrite).
+$ticketSettingsDoc = null;
+$inboxSettings = function () use ($fb, &$ticketSettingsDoc): array {
+    $ticketSettingsDoc ??= ($fb->getDoc('settings', 'ticketing') ?? []);
+    $mb = strtolower(trim((string) ($ticketSettingsDoc['supportMailbox'] ?? '')));
+    $on = !empty($ticketSettingsDoc['emailToTicket']) && filter_var($mb, FILTER_VALIDATE_EMAIL) !== false && Config::graphConfigured();
+    return ['on' => $on, 'mailbox' => $mb, 'settings' => $ticketSettingsDoc];
+};
+/** Where replies to ticket emails should go: the support mailbox when email tickets are on. */
+$inboxReplyTo = function () use ($inboxSettings): ?string {
+    $i = $inboxSettings();
+    return $i['on'] ? $i['mailbox'] : null;
+};
+/**
+ * Can we email the requester, and how? 'portal' = an active company user
+ * with a login; 'email' = someone who emailed in and has no login; '' = no.
+ */
+$requesterReach = function (array $t) use ($fb): string {
+    $u = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
+    if ($u) {
+        return in_array($u['role'] ?? '', COMPANY_ROLES, true) && ($u['active'] ?? true) !== false ? 'portal' : '';
+    }
+    return !empty($t['emailRequester']) && filter_var((string) ($t['requester'] ?? ''), FILTER_VALIDATE_EMAIL) ? 'email' : '';
+};
+/** Adjusts a requester email card: no portal buttons for email-only people. */
+$requesterCard = function (array $c, string $reach) use ($inboxReplyTo): array {
+    if ($reach === 'email') {
+        unset($c['button'], $c['secondary']);
+        $c['footer'] = 'Reply to this email to add information or to reopen your request. Please keep the reference in the subject.';
+    } elseif ($inboxReplyTo()) {
+        $c['footer'] = 'You can reply to this email or use the portal. Please keep the reference in the subject.';
+    }
+    return $c;
 };
 
 // ------------------------------------------- approval links (sponsors)
@@ -407,11 +446,12 @@ if ($action === 'approval_decide') {
         $sent += $safeSend($to, (string) ($u['name'] ?? $to), '[' . ($a['ticketRef'] ?? '') . '] Approval ' . $a['status'] . ': ' . $a['item'], $html) ? 1 : 0;
     }
     // Tell the person who raised the ticket.
-    $reqUser = !empty($ticket['requesterUid']) ? $fb->getDoc('users', (string) $ticket['requesterUid']) : null;
-    if ($ticket && $reqUser && in_array($reqUser['role'] ?? '', COMPANY_ROLES, true) && ($reqUser['active'] ?? true) !== false) {
+    $reach = $ticket ? $requesterReach($ticket) : '';
+    if ($reach !== '') {
+        $reqUser = !empty($ticket['requesterUid']) ? $fb->getDoc('users', (string) $ticket['requesterUid']) : null;
         $reqEmail = strtolower((string) ($ticket['requester'] ?? $reqUser['email'] ?? ''));
-        $reqName = (string) (($ticket['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
-        $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Rejected: ' . ($a['ticketTitle'] ?? '')), Mail::render([
+        $reqName = (string) (($ticket['requesterName'] ?? '') ?: ($reqUser['name'] ?? '') ?: $reqEmail);
+        $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Rejected: ' . ($a['ticketTitle'] ?? '')), Mail::render($requesterCard([
             'heading' => $approved ? 'Your request has been approved' : 'Your request was rejected',
             'intro' => "Hi {$reqName},\n" . ($approved
                 ? "{$decider} approved your request, so your technician will now go ahead. Your ticket is back in progress."
@@ -419,7 +459,7 @@ if ($action === 'approval_decide') {
             'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Decision' => $approved ? 'Approved' : 'Rejected', 'Status' => $approved ? 'In progress' : 'Closed — Rejected'],
             'quote' => $approved ? '' : (string) ($a['decisionComment'] ?? ''),
             'button' => ['label' => 'View your ticket', 'url' => $portal . '/portal/tickets/' . $ticket['id']],
-        ])) ? 1 : 0;
+        ], $reach)), $inboxReplyTo()) ? 1 : 0;
     }
     respond(['ok' => true, 'sent' => $sent]);
 }
@@ -535,6 +575,287 @@ if ($action === 'scheduled_jobs') {
         error_log('[portal-api] signin purge: ' . $e->getMessage());
     }
     respond(['ok' => true, 'numbered' => $numbered, 'feedbackDue' => $checked, 'feedbackSent' => $sent, 'signinLogsPurged' => $purged]);
+}
+
+// ---------------------------------------------- public: read the mailbox
+// Called every 5 minutes by GitHub Actions (portal-mail-poll.yml) and by the
+// "Check now" button. Takes no input and only processes new, unread email
+// that arrived after the feature was switched on. Each email becomes either
+// a reply on the ticket named in its subject ([ARP-012]) or a new ticket in
+// Triage, if it comes from a company user or one of a company's domains.
+if ($action === 'mail_poll') {
+    if (!RateLimit::hit('mailpoll', 'global', 40, 600)) {
+        respond(['ok' => true, 'skipped' => 'rate']);
+    }
+    $inbox = $inboxSettings();
+    if (!$inbox['on']) {
+        respond(['ok' => true, 'skipped' => 'off']);
+    }
+    $lock = @fopen((Config::dir() ?? sys_get_temp_dir()) . '/mail-poll.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        respond(['ok' => true, 'skipped' => 'busy']);
+    }
+    $mb = $inbox['mailbox'];
+    $now = Firebase::now();
+    $state = $fb->getDoc('serverState', 'inbox');
+    if (!$state || ($state['mailbox'] ?? '') !== $mb || empty($state['since'])) {
+        // First run (or a new mailbox): start from now, never the backlog.
+        $fresh = ['mailbox' => $mb, 'since' => $now->format('Y-m-d\TH:i:s\Z'), 'startedAt' => $now];
+        $state ? $fb->patchDoc('serverState', 'inbox', $fresh) : $fb->createDoc('serverState', 'inbox', $fresh);
+        $state = $fresh;
+    }
+    $saveState = function (array $fields) use ($fb): void {
+        try {
+            $fb->patchDoc('serverState', 'inbox', $fields);
+        } catch (Throwable $e) {
+            error_log('[portal-api] inbox state: ' . $e->getMessage());
+        }
+    };
+
+    $base = 'https://graph.microsoft.com/v1.0/users/' . rawurlencode($mb);
+    $q = http_build_query([
+        '$filter' => "receivedDateTime ge {$state['since']} and isRead eq false",
+        '$orderby' => 'receivedDateTime asc',
+        '$top' => 25,
+        '$select' => 'id,subject,from,uniqueBody,body,internetMessageId,receivedDateTime,hasAttachments,internetMessageHeaders',
+    ], '', '&', PHP_QUERY_RFC3986);
+    try {
+        $r = Mail::graph('GET', "{$base}/mailFolders/inbox/messages?{$q}", null, ['Prefer: outlook.body-content-type="text"']);
+    } catch (Throwable $e) {
+        $r = ['status' => 0, 'json' => null];
+    }
+    if ($r['status'] !== 200) {
+        $why = (string) ($r['json']['error']['code'] ?? 'no response');
+        error_log('[portal-api] mail_poll read failed: HTTP ' . $r['status'] . ' ' . $why);
+        $saveState(['lastRunAt' => $now, 'lastOk' => false, 'lastError' => "Could not read {$mb} (HTTP {$r['status']}, {$why}). Check that the app has the Mail.ReadWrite permission for this mailbox."]);
+        respond(['ok' => false, 'error' => 'Could not read the mailbox.'], 502);
+    }
+
+    $clients = $fb->listDocs('clients');
+    $clientById = [];
+    foreach ($clients as $c) {
+        $clientById[$c['id']] = $c;
+    }
+    $mailFrom = strtolower((string) Config::env('MAIL_FROM', ''));
+    $settings = $inbox['settings'];
+    $counts = ['created' => 0, 'replies' => 0, 'skipped' => 0];
+
+    // A reply from email onto an existing ticket.
+    $addReply = function (array $t, string $from, string $fromName, ?array $sender, bool $senderStaff, string $text, string $imid) use ($fb, $now, $assignRef, $safeSend, $requesterReach, $requesterCard, $findUserByEmail, $inboxReplyTo, $portal): void {
+        if ($fb->findOne('ticketComments', 'emailMessageId', $imid)) {
+            return;
+        }
+        $ref = $assignRef($t);
+        $name = (string) (($sender['name'] ?? '') ?: $fromName);
+        $fb->createDoc('ticketComments', Inbox::newId(), [
+            'ticketId' => $t['id'],
+            'type' => 'followup',
+            'content' => $text,
+            'authorEmail' => $from,
+            'authorName' => $name,
+            'visibility' => 'public',
+            'requesterUid' => $t['requesterUid'] ?? null,
+            'via' => 'email',
+            'emailMessageId' => $imid,
+            'createdAt' => $now,
+            'notifiedAt' => $now,
+        ]);
+        $patch = ['updatedAt' => $now];
+        $status = (string) ($t['status'] ?? '');
+        $requesterEmail = strtolower((string) ($t['requester'] ?? ''));
+        $requesterName = (string) (($t['requesterName'] ?? '') ?: $requesterEmail);
+        $staffUrl = $portal . '/tickets/' . $t['id'];
+        $title = (string) ($t['title'] ?? '');
+
+        if ($senderStaff) {
+            $fb->patchDoc('tickets', $t['id'], $patch);
+            $reach = $requesterReach($t);
+            if ($reach !== '' && $requesterEmail !== $from) {
+                $safeSend($requesterEmail, $requesterName, "[{$ref}] New reply: {$title}", Mail::render($requesterCard([
+                    'heading' => "{$name} replied to your request",
+                    'rows' => ['Reference' => $ref, 'Title' => $title],
+                    'quote' => mb_strimwidth($text, 0, 3000, '…'),
+                    'button' => ['label' => 'View and reply', 'url' => $portal . '/portal/tickets/' . $t['id']],
+                ], $reach)), $inboxReplyTo());
+            }
+            return;
+        }
+
+        // From the requester's side: wake the ticket up if it was waiting or closed.
+        $note = '';
+        if ($status === 'Pending') {
+            $patch['status'] = 'Processing';
+            $note = "{$name} replied by email; back in progress.";
+        } elseif (in_array($status, ['Solved', 'Closed'], true)) {
+            $patch += ['status' => 'Processing', 'solvedAt' => null, 'closedAt' => null, 'resolution' => null, 'resolutionNote' => null];
+            $note = "Reopened by an email reply from {$name}.";
+        }
+        $fb->patchDoc('tickets', $t['id'], $patch);
+        if ($note !== '') {
+            $fb->createDoc('ticketComments', Inbox::newId(), [
+                'ticketId' => $t['id'], 'type' => 'system', 'content' => $note, 'authorEmail' => $from, 'authorName' => $name,
+                'visibility' => 'public', 'requesterUid' => $t['requesterUid'] ?? null, 'createdAt' => $now,
+            ]);
+        }
+        $assigneeEmail = strtolower((string) ($t['assignedTo'] ?? ''));
+        $assignee = $assigneeEmail !== '' ? $findUserByEmail($assigneeEmail) : null;
+        if (isStaffUser($assignee)) {
+            $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] " . ($note !== '' && $status !== 'Pending' ? 'Reopened — ' : '') . "{$name} replied: {$title}", Mail::render([
+                'heading' => "{$name} replied by email",
+                'intro' => $note,
+                'rows' => ['Reference' => $ref, 'Title' => $title, 'From' => "{$name} <{$from}>"],
+                'quote' => mb_strimwidth($text, 0, 3000, '…'),
+                'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                'footer' => 'Reply to this email to answer them; your reply is added to the ticket and sent to the requester.',
+            ]), $inboxReplyTo());
+        }
+    };
+
+    // A brand-new ticket from an email; goes to Triage like portal tickets.
+    $createFromEmail = function (array $client, string $from, string $fromName, ?string $requesterUid, string $subject, string $text, string $imid, string $followUpOf) use ($fb, $now, $settings, $assignRef, $safeSend, $findUserByEmail, $requesterCard, $inboxReplyTo, $portal): void {
+        if ($fb->findOne('tickets', 'emailMessageId', $imid)) {
+            return;
+        }
+        $assignTo = strtolower((string) (($client['defaultAssigneeEmail'] ?? '') ?: ($settings['defaultAssigneeEmail'] ?? '')));
+        $assignName = (string) (($client['defaultAssigneeEmail'] ?? '') ? (($client['defaultAssigneeName'] ?? '') ?: $assignTo) : (($settings['defaultAssigneeName'] ?? '') ?: $assignTo));
+        $title = Inbox::cleanSubject($subject) ?: '(no subject)';
+        $description = ($followUpOf !== '' ? "Follow-up to {$followUpOf}, which was already closed.\n\n" : '') . ($text !== '' ? $text : '(The email had no text.)');
+        $id = Inbox::newId();
+        $fields = [
+            'title' => $title,
+            'clientId' => (string) $client['id'],
+            'assetId' => null,
+            'type' => null,
+            'category' => 'Other',
+            'description' => $description,
+            'status' => 'New',
+            'urgency' => 'Medium',
+            'impact' => 'Medium',
+            'priority' => 'Medium',
+            'location' => '',
+            'source' => 'Email',
+            'requester' => $from,
+            'requesterName' => $fromName,
+            'requesterUid' => $requesterUid,
+            'emailRequester' => true,
+            'emailMessageId' => $imid,
+            'observers' => [],
+            'assignedTo' => $assignTo,
+            'assignedToName' => $assignName,
+            'dueDate' => null,
+            'createdBy' => 'email',
+            'createdAt' => $now,
+            'updatedAt' => $now,
+            'solvedAt' => null,
+            'closedAt' => null,
+            'rating' => null,
+            'feedback' => '',
+            'approvalStatus' => null,
+            'notifiedCreatedAt' => $now,
+        ];
+        $fb->createDoc('tickets', $id, $fields);
+        $t = ['id' => $id] + $fields;
+        $ref = $assignRef($t);
+        $company = (string) ($client['name'] ?? '');
+
+        $assignee = $assignTo !== '' ? $findUserByEmail($assignTo) : null;
+        if (isStaffUser($assignee)) {
+            $safeSend($assignTo, (string) $assignee['name'], "[{$ref}] New ticket by email: {$title}", Mail::render([
+                'heading' => 'New ticket from email',
+                'intro' => "{$fromName}" . ($company ? " from {$company}" : '') . ' emailed IT support. It is waiting in Triage.',
+                'rows' => ['Reference' => $ref, 'Title' => $title, 'Company' => $company, 'From' => "{$fromName} <{$from}>"],
+                'quote' => mb_strimwidth($description, 0, 1500, '…'),
+                'button' => ['label' => 'Open ticket', 'url' => $portal . '/tickets/' . $id],
+            ]), $inboxReplyTo());
+            $fb->patchDoc('tickets', $id, ['assigneeNotifiedTo' => $assignTo]);
+        }
+        $reach = $requesterUid ? 'portal' : 'email';
+        $safeSend($from, $fromName, "[{$ref}] We have received your request: {$title}", Mail::render($requesterCard([
+            'heading' => 'We have received your request',
+            'intro' => "Hi {$fromName},\nThanks for your email. We have logged it as {$ref}" . ($assignName !== '' ? " and {$assignName} will look after it" : '') . '. We will keep you updated by email.',
+            'rows' => ['Reference' => $ref, 'Title' => $title, 'Status' => 'Received'],
+            'button' => ['label' => 'Track your request', 'url' => $portal . '/portal/tickets/' . $id],
+        ], $reach)), $inboxReplyTo());
+    };
+
+    foreach ((array) ($r['json']['value'] ?? []) as $m) {
+        $label = 'Portal: not processed';
+        try {
+            $from = strtolower(trim((string) ($m['from']['emailAddress']['address'] ?? '')));
+            $fromName = trim((string) ($m['from']['emailAddress']['name'] ?? '')) ?: $from;
+            $subject = (string) ($m['subject'] ?? '');
+            $imid = mb_substr((string) (($m['internetMessageId'] ?? '') ?: ($m['id'] ?? '')), 0, 500);
+            $attachNote = !empty($m['hasAttachments']) ? "\n\n(This email had attachments; they are in the IT support mailbox.)" : '';
+
+            if (!filter_var($from, FILTER_VALIDATE_EMAIL) || $from === $mb || ($mailFrom !== '' && $from === $mailFrom)
+                || Inbox::isAutomated($from, $subject, (array) ($m['internetMessageHeaders'] ?? []))) {
+                $label = 'Portal: ignored (automatic)';
+                $counts['skipped']++;
+            } else {
+                $sender = $findUserByEmail($from);
+                $senderActive = $sender !== null && ($sender['active'] ?? true) !== false;
+                $senderStaff = isStaffUser($sender);
+                $senderCompanyUser = $senderActive && in_array($sender['role'] ?? '', COMPANY_ROLES, true) && !empty($sender['clientId']);
+                $domain = Inbox::domainOf($from);
+                $unique = (string) ($m['uniqueBody']['content'] ?? '');
+                $full = (string) ($m['body']['content'] ?? '');
+
+                $ref = Inbox::refFromSubject($subject);
+                $t = $ref ? ($fb->whereEquals('tickets', 'ref', $ref, 2)[0] ?? null) : null;
+                $handled = false;
+                $followUpOf = '';
+                if ($t) {
+                    $tClient = (string) ($t['clientId'] ?? '');
+                    $allowed = $senderStaff
+                        || $from === strtolower((string) ($t['requester'] ?? ''))
+                        || in_array($from, array_map(fn ($o) => strtolower((string) $o), (array) ($t['observers'] ?? [])), true)
+                        || ($senderCompanyUser && ($sender['clientId'] ?? '') === $tClient)
+                        || ($tClient !== '' && in_array($domain, Inbox::domains((string) ($clientById[$tClient]['emailDomains'] ?? '')), true));
+                    $closedLongAgo = in_array($t['status'] ?? '', ['Solved', 'Closed'], true) && tsSeconds($t['closedAt'] ?? null) < time() - 30 * 86400;
+                    if ($allowed && !($closedLongAgo && !$senderStaff)) {
+                        $text = Inbox::cleanReply($unique !== '' ? $unique : $full);
+                        $addReply($t, $from, $fromName, $sender, $senderStaff, ($text !== '' ? $text : '(Empty reply)') . $attachNote, $imid);
+                        $label = 'Portal: added to ' . $assignRef($t);
+                        $counts['replies']++;
+                        $handled = true;
+                    } elseif ($allowed) {
+                        $followUpOf = $assignRef($t);
+                    }
+                }
+                if (!$handled) {
+                    $client = $senderCompanyUser ? ($clientById[(string) $sender['clientId']] ?? null) : null;
+                    if ($client && ($client['active'] ?? true) === false) {
+                        $client = null;
+                    }
+                    $client ??= $senderStaff ? null : Inbox::companyForDomain($domain, $clients);
+                    if ($senderStaff) {
+                        $label = 'Portal: from staff, no ticket';
+                        $counts['skipped']++;
+                    } elseif (!$client) {
+                        $label = 'Portal: unknown sender, no ticket';
+                        $counts['skipped']++;
+                    } else {
+                        $text = Inbox::cleanBody($followUpOf !== '' && $unique !== '' ? $unique : $full);
+                        $createFromEmail($client, $from, $fromName, $senderCompanyUser && ($sender['clientId'] ?? '') === $client['id'] ? (string) $sender['id'] : null, $subject, $text . $attachNote, $imid, $followUpOf);
+                        $made = $fb->findOne('tickets', 'emailMessageId', $imid);
+                        $label = 'Portal: ticket ' . ($made['ref'] ?? 'created');
+                        $counts['created']++;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[portal-api] mail_poll message: ' . $e->getMessage());
+            $label = 'Portal: could not process';
+        }
+        try {
+            Mail::graph('PATCH', "{$base}/messages/" . rawurlencode((string) ($m['id'] ?? '')), ['isRead' => true, 'categories' => [$label]]);
+        } catch (Throwable $e) {
+            error_log('[portal-api] mail_poll mark: ' . $e->getMessage());
+        }
+    }
+    $saveState(['lastRunAt' => $now, 'lastOk' => true, 'lastError' => null, 'lastCounts' => $counts]
+        + ($counts['created'] + $counts['replies'] > 0 ? ['lastActivityAt' => $now] : []));
+    respond(['ok' => true] + $counts);
 }
 
 if ($action === 'password_reset') {
@@ -703,7 +1024,10 @@ switch ($action) {
         $assigneeEmail = strtolower((string) ($t['assignedTo'] ?? ''));
         $assignee = $assigneeEmail ? $findUserByEmail($assigneeEmail) : null;
         $requesterUser = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
-        $requesterIsClient = $requesterUser && in_array($requesterUser['role'] ?? '', COMPANY_ROLES, true) && ($requesterUser['active'] ?? true) !== false;
+        // 'portal' (has a login), 'email' (emailed in, no login) or '' (don't email).
+        $reach = $requesterReach($t);
+        $requesterIsClient = $reach !== '';
+        $replyTo = $inboxReplyTo();
         $sent = 0;
 
         $ticketRows = [
@@ -727,18 +1051,18 @@ switch ($action) {
                         'rows' => ['Title' => (string) $t['title']] + $ticketRows,
                         'quote' => mb_strimwidth((string) ($t['description'] ?? ''), 0, 1500, '…'),
                         'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
-                    ]), $requesterEmail) ? 1 : 0;
+                    ]), $replyTo ?? $requesterEmail) ? 1 : 0;
                 }
                 if ($requesterIsClient) {
                     if ($assigneeEmail !== '') {
                         $fb->patchDoc('tickets', $ticketId, ['assigneeNotifiedTo' => $assigneeEmail]);
                     }
-                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] We have received your request", Mail::render([
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] We have received your request", Mail::render($requesterCard([
                         'heading' => 'We have received your request',
                         'intro' => "Hi {$requesterName},\nThanks for getting in touch. Your request has been logged" . (!empty($t['assignedToName']) ? " and assigned to {$t['assignedToName']}" : '') . '. We will keep you updated by email.',
                         'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Status' => 'Received'],
                         'button' => ['label' => 'Track your request', 'url' => $clientUrl],
-                    ])) ? 1 : 0;
+                    ], $reach)), $replyTo) ? 1 : 0;
                 }
                 break;
 
@@ -757,12 +1081,12 @@ switch ($action) {
                 if ($requesterIsClient && isStaffUser($assignee) && ($t['assigneeNotifiedTo'] ?? '') !== $assigneeEmail) {
                     $fb->patchDoc('tickets', $ticketId, ['assigneeNotifiedTo' => $assigneeEmail]);
                     $techName = (string) (($t['assignedToName'] ?? '') ?: ($assignee['name'] ?? 'a technician'));
-                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] {$techName} is now handling your request", Mail::render([
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] {$techName} is now handling your request", Mail::render($requesterCard([
                         'heading' => 'Your request has been assigned',
                         'intro' => "Hi {$requesterName},\n{$techName} from our IT team is now looking after your request and will be in touch.",
                         'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Technician' => $techName, 'Status' => 'In progress'],
                         'button' => ['label' => 'Track your request', 'url' => $clientUrl],
-                    ])) ? 1 : 0;
+                    ], $reach)), $replyTo) ? 1 : 0;
                 }
                 break;
 
@@ -781,14 +1105,14 @@ switch ($action) {
                     if ($requesterIsClient) {
                         $good = $res[1];
                         $tech = (string) (($t['closedByName'] ?? '') ?: ($caller['name'] ?? '') ?: 'Our technician');
-                        $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] " . ($good ? 'Completed' : "Closed ({$res[0]})") . ": {$t['title']}", Mail::render([
+                        $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] " . ($good ? 'Completed' : "Closed ({$res[0]})") . ": {$t['title']}", Mail::render($requesterCard([
                             'heading' => $good ? 'Your request is complete' : 'Your request has been closed',
                             'intro' => "Hi {$requesterName},\n{$tech} has closed your request as \u{201C}{$res[0]}\u{201D}. Their note is below.",
                             'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Outcome' => $res[0], 'Closed by' => $tech],
                             'quote' => mb_strimwidth((string) ($t['resolutionNote'] ?? ''), 0, 3000, '…'),
                             'button' => ['label' => 'View your request', 'url' => $clientUrl],
                             'secondary' => ['label' => $good ? 'Not fixed? Reopen' : 'Still need help? Reopen', 'url' => $clientUrl],
-                        ]), $assigneeEmail ?: null) ? 1 : 0;
+                        ], $reach)), $replyTo ?? ($assigneeEmail ?: null)) ? 1 : 0;
                     }
                     break;
                 }
@@ -796,7 +1120,7 @@ switch ($action) {
                 if (!in_array($t['status'] ?? '', ['Solved', 'Closed'], true) || !empty($t['feedbackRequestedAt']) || !empty($t['rating'])) {
                     respond(['ok' => true, 'sent' => 0]);
                 }
-                if ($requesterIsClient) {
+                if ($reach === 'portal') {
                     $fb->patchDoc('tickets', $ticketId, ['feedbackRequestedAt' => Firebase::now()]);
                     $rateUrl = $clientUrl . '?rate=1';
                     $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] Resolved — how did we do?", Mail::render([
@@ -848,20 +1172,20 @@ switch ($action) {
                 $fb->patchDoc('ticketComments', $commentId, ['notifiedAt' => Firebase::now()]);
                 $public = ($c['visibility'] ?? 'public') === 'public';
                 if ($callerIsStaff && $public && $requesterIsClient && $requesterEmail !== $callerEmail) {
-                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] New reply: {$t['title']}", Mail::render([
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] New reply: {$t['title']}", Mail::render($requesterCard([
                         'heading' => ($caller['name'] ?? 'Your technician') . ' replied to your request',
                         'rows' => ['Reference' => $ref, 'Title' => (string) $t['title']],
                         'quote' => mb_strimwidth((string) $c['content'], 0, 3000, '…'),
                         'button' => ['label' => 'View and reply', 'url' => $clientUrl],
                         'footer' => 'Please reply in the portal so your technician sees it straight away.',
-                    ])) ? 1 : 0;
+                    ], $reach)), $replyTo) ? 1 : 0;
                 } elseif ($isRequester && !$callerIsStaff && isStaffUser($assignee)) {
                     $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] {$requesterName} replied: {$t['title']}", Mail::render([
                         'heading' => "{$requesterName} replied",
                         'rows' => ['Title' => (string) $t['title']] + $ticketRows,
                         'quote' => mb_strimwidth((string) $c['content'], 0, 3000, '…'),
                         'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
-                    ]), $requesterEmail) ? 1 : 0;
+                    ]), $replyTo ?? $requesterEmail) ? 1 : 0;
                 }
                 break;
             }
@@ -936,16 +1260,17 @@ switch ($action) {
         $fb->patchDoc('approvals', $id, ['emailedAt' => Firebase::now()]);
         if ($firstSend) {
             $t = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
-            $reqUser = $t && !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
-            if ($reqUser && in_array($reqUser['role'] ?? '', COMPANY_ROLES, true) && ($reqUser['active'] ?? true) !== false) {
+            $reach = $t ? $requesterReach($t) : '';
+            if ($reach !== '') {
+                $reqUser = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
                 $reqEmail = strtolower((string) ($t['requester'] ?? $reqUser['email'] ?? ''));
-                $reqName = (string) (($t['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
-                $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] Waiting for approval', Mail::render([
+                $reqName = (string) (($t['requesterName'] ?? '') ?: ($reqUser['name'] ?? '') ?: $reqEmail);
+                $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] Waiting for approval', Mail::render($requesterCard([
                     'heading' => 'Your request is waiting for approval',
                     'intro' => "Hi {$reqName},\nTo go ahead with your request we need approval for the item below. We have sent it to " . (($a['approverName'] ?? '') ?: 'your approver') . '. We will let you know as soon as they decide.',
                     'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Item' => (string) $a['item'], 'Approver' => (string) ($a['approverName'] ?? ''), 'Status' => 'Awaiting approval'],
                     'button' => ['label' => 'View your ticket', 'url' => $portal . '/portal/tickets/' . $t['id']],
-                ]));
+                ], $reach)), $inboxReplyTo());
             }
         }
         respond(['ok' => true]);
@@ -1138,6 +1463,18 @@ switch ($action) {
     }
 
     // ---------------------------------------------------------- log_signin
+    // ------------------------------------------------- inbox_status (admin)
+    case 'inbox_status': {
+        if (!$callerIsAdmin) {
+            fail('Access denied.', 403);
+        }
+        $i = $inboxSettings();
+        $st = $fb->getDoc('serverState', 'inbox') ?? [];
+        respond(['ok' => true, 'on' => $i['on'], 'graph' => Config::graphConfigured(), 'mailbox' => $i['mailbox'],
+            'lastRunAt' => $st['lastRunAt'] ?? null, 'lastOk' => $st['lastOk'] ?? null, 'lastError' => $st['lastError'] ?? null,
+            'lastCounts' => $st['lastCounts'] ?? null, 'lastActivityAt' => $st['lastActivityAt'] ?? null, 'since' => ($st['mailbox'] ?? '') === $i['mailbox'] ? ($st['since'] ?? null) : null]);
+    }
+
     case 'log_signin': {
         $logSignin(['outcome' => 'success', 'uid' => $callerUid, 'email' => $callerEmail, 'name' => (string) ($caller['name'] ?? ''), 'role' => (string) ($caller['role'] ?? '')]);
         respond(['ok' => true]);

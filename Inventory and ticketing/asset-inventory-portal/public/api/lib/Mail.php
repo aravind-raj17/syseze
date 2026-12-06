@@ -143,6 +143,21 @@ final class Mail
         }
     }
 
+    /**
+     * A Microsoft Graph call with the app's token (used to read the support
+     * mailbox). Returns the HTTP status and decoded JSON (or null).
+     *
+     * @return array{status:int, json:mixed}
+     */
+    public static function graph(string $method, string $url, ?array $body = null, array $extraHeaders = []): array
+    {
+        $res = self::http($method, $url, array_merge([
+            'Authorization: Bearer ' . self::graphToken(),
+            'Content-Type: application/json',
+        ], $extraHeaders), $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        return ['status' => $res['status'], 'json' => json_decode($res['body'], true)];
+    }
+
     /** @return array{status:int, body:string} */
     private static function http(string $method, string $url, array $headers, string $body): array
     {

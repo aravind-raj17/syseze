@@ -226,6 +226,8 @@ All emails come from the **itsupport@** mailbox via Microsoft 365, with SysEze b
 | Sponsor approves | Technician and requester | `Approved — work is going ahead` |
 | Sponsor rejects | Technician and requester | `Rejected: …`. The ticket is closed as Rejected. |
 | Technician closes | Requester | `[CODE-001] Completed: …` or `Closed (Duplicate): …`, with the technician's comment |
+| Email arrives at itsupport@ | Sender, and technician | `[CODE-001] We have received your request: …` / `New ticket by email: …` |
+| Email reply from the requester's side | Technician | `[CODE-001] … replied: …` (or `Reopened — …`) |
 | 1 day after Completed / Workaround | Requester | `[CODE-001] How did we do?` (★ rating) |
 | Ticket reopened | Technician | `Reopened: …` |
 | Ticket rated | Technician | `Rated 4/5 by …` |
@@ -235,6 +237,30 @@ All emails come from the **itsupport@** mailbox via Microsoft 365, with SysEze b
 | 1st of each month | Each company's contact, and admin | Monthly report (see [Reports](#8-reports)) |
 
 The sponsor's approval email and page show the request **exactly as the user wrote it**. The technician types nothing extra.
+
+### Tickets from email
+
+People can raise and follow up tickets just by emailing **itsupport@**. An admin turns this on in **Settings → Tickets from email** and enters the mailbox address. The server reads the mailbox **every 5 minutes** (`portal-mail-poll.yml`). **Check mailbox now** runs a check straight away.
+
+- **New email → new ticket in Triage.** It is accepted if the sender has a portal login for a company, or their email domain is listed under **Email domains** on a company (Companies → Edit). The ticket's source is **Email**. The usual technician is assigned, and both the technician and the sender get the normal emails.
+- **Reply → added to the ticket.** The reference in the subject, e.g. `[ARP-012]`, picks the ticket. The reply is accepted from:
+  - the requester or a watcher
+  - anyone at that company
+  - a technician. Their email reply goes to the requester as a public reply.
+
+  Quoted earlier messages are cut off.
+- **Replies change the status.** A reply moves a *Waiting on user* ticket back to *In progress*. A reply to a ticket closed in the last 30 days reopens it. After 30 days, it starts a new ticket that mentions the old one.
+- **People without a portal login** get every normal email (received, assigned, replies, approval, closed) without portal buttons. Each email asks them to reply to it instead. They don't get the next-day rating email, because rating needs the portal.
+- **All ticket emails reply to itsupport@** while this is on, so answers come back into the ticket.
+- **Never turned into tickets:**
+  - auto-replies and out-of-office messages
+  - bounces, no-reply senders and bulk mail
+  - emails from technicians that aren't replies
+  - unknown senders
+  - personal mail domains (Gmail, Outlook.com and similar). These can't be company domains.
+- **Every processed email** is marked as read and gets an Outlook category, e.g. `Portal: ticket ARP-012` or `Portal: unknown sender, no ticket`. Only email received after the feature was switched on is processed.
+- **Attachments** stay in the mailbox. The ticket notes that there were some.
+- **Needs** the Microsoft 365 app to have the **Mail.ReadWrite** application permission (admin consent) for the itsupport@ mailbox, in addition to Mail.Send.
 
 ---
 
@@ -316,12 +342,13 @@ Inventory and ticketing/
 | Collection | Holds |
 |---|---|
 | `users` | name, email, role, clientId, active, isSponsor, requestedCompany, suggestedClientId, approval/decline info |
-| `clients` | companies: name, **code**, aliases, contact, default technician, approver |
+| `clients` | companies: name, **code**, aliases, **emailDomains**, contact, default technician, approver |
 | `tickets` | the ticket: `ref`, `refNumber`, type, triage info, status, resolution, resolutionNote, priority, assignee, requester, approval fields, rating, email-tracking timestamps |
 | `ticketComments` | replies, internal notes, and the system history (cannot be edited or deleted) |
 | `approvals` | one per approval request; the 48-character id is the sponsor's one-time link |
 | `counters` | per-company ticket number counter |
-| `settings` | default technician and similar |
+| `settings` | default technician, `emailToTicket` and `supportMailbox` (Tickets from email) |
+| `serverState` | server only (no browser access): mailbox position and the last check's result |
 | `registrationLinks` | company invite links |
 | `auditLog` | role changes, approvals, deletions, password resets (append-only) |
 | `assets`, `employees`, `activityLog`, `dailyTasks` | inventory and daily tasks |
@@ -334,6 +361,8 @@ Inventory and ticketing/
 | `register` | anyone | Creates a **pending** account and emails the admin |
 | `password_reset` | anyone | Sends the branded reset email. The reply is always the same. |
 | `scheduled_jobs` | anyone (no input) | Numbers missed tickets and sends the 1-day feedback emails |
+| `mail_poll` | anyone (no input) | Reads new email in the support mailbox into tickets and replies (only when switched on) |
+| `inbox_status` | admin | Last mailbox check, result and any error (Settings) |
 | `notify` / `approval_decided` | sponsor's page | Records the decision, updates or closes the ticket, emails people |
 | `notify` (ticket events) | staff or the ticket's requester | Ticket numbering and all ticket emails |
 | `send_approval` | staff | Emails the sponsor |
@@ -353,6 +382,7 @@ Inventory and ticketing/
 | `deploy-server-config.yml` | Writes the server `.env` and service-account file from GitHub Secrets, and publishes `firestore.rules` |
 | `deploy-monthly-report.yml` | Uploads the monthly report script |
 | `portal-scheduled-jobs.yml` | Every hour, calls `scheduled_jobs`. You can also run it by hand from the Actions tab. |
+| `portal-mail-poll.yml` | Every 5 minutes, calls `mail_poll` (Tickets from email). GitHub sometimes runs it a few minutes late. |
 
 **GitHub Secrets and variables** (names only; the values are never in the repo):
 
@@ -420,6 +450,7 @@ After changing CSS or the app, ask users to refresh with **Cmd+Shift+R** (Mac) o
 | "An account with this email already exists" when testing | Deactivate, then **Delete** the old account in Users & access. |
 | Ticket shows `TKT-…` instead of a company number | It gets one within the hour, or run **Portal Scheduled Jobs** from GitHub → Actions. |
 | Feedback emails not going out | GitHub → Actions → **Portal Scheduled Jobs** should run hourly. GitHub pauses scheduled workflows after 60 days without repository activity; re-enable it there. |
+| Emails to itsupport@ don't become tickets | Settings → Tickets from email shows the last check and any error. HTTP 403 means the app lacks **Mail.ReadWrite** or the access policy excludes the mailbox. In Outlook, the email's category says why it was skipped (e.g. unknown sender: add the domain to the company). |
 | Database "permission denied" errors after a rules change | GitHub → Actions → **Deploy Server Config & Firestore Rules** log. |
 | Server status check | Open `https://tickets.syseze.com/api/index.php?action=health` |
 
@@ -597,4 +628,9 @@ To open them: **Administration → Sign-in logs** (on either site).
 - [ ] Tick **Business sponsor** on the right person at each company.
 - [ ] Decide whether each company's **code** (the ticket prefix) is final.
 - [ ] Set the **`VAULT_KEY`** GitHub secret (see Asset Inventory → Password vault), keep a copy safe, then run **Deploy Server Config & Firestore Rules**.
+- [ ] **Tickets from email:**
+  - Give the Entra ID app the **Mail.ReadWrite** application permission and grant admin consent.
+  - Include itsupport@ in the access policy.
+  - Add each company's **Email domains**.
+  - Turn it on in **Settings → Tickets from email**.
 - [ ] Confirm the Hostinger **cron job** for `monthly-report.php` runs on the 1st of each month.

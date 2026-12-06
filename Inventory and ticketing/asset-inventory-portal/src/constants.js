@@ -39,4 +39,5 @@ export const EMPTY_CLIENT_FORM = {
   approverName: '',
   approverEmail: '',
   aliases: '',
+  emailDomains: '',
 };
