@@ -77,9 +77,26 @@ export async function createApproval({ ticket, clientName, item, amount, currenc
     emailedAt: null,
   });
 
-  await updateTicketFields(ticket.id, { status: 'Awaiting Approval', approvalStatus: 'pending' }, requester.email, {
+  await updateTicketFields(ticket.id, {
+    status: 'Awaiting Approval',
+    approvalStatus: 'pending',
+    approvalItem: item.trim(),
+    approverName: approverName.trim(),
+    approvalRequestedAt: serverTimestamp(),
+    approvalDecidedAt: null,
+    approvalDecidedBy: '',
+  }, requester.email, {
     silent: true,
   });
+  // What the requester sees in their conversation (no cost or emails).
+  await addComment(ticket.id, {
+    type: 'system',
+    content: `Approval requested from ${approverName.trim()} for "${item.trim()}". We will go ahead as soon as it is approved.`,
+    authorEmail: requester.email,
+    authorName: 'SysEze Service Desk',
+    visibility: 'public',
+    requesterUid: ticket.requesterUid,
+  }, { touch: false });
   await addComment(ticket.id, {
     type: 'system',
     content: `Approval requested from ${approverName} <${approverEmail}> for "${item}" (${currency} ${Number(amount).toFixed(2)}) by ${requester.email}.`,
@@ -106,6 +123,7 @@ export async function resendApproval(token) {
 
 export async function cancelApproval(approval, byEmail) {
   await updateDoc(doc(db, 'approvals', approval.id), { status: 'cancelled', decidedAt: serverTimestamp(), decisionComment: `Cancelled by ${byEmail}` });
+  await updateTicketFields(approval.ticketId, { status: 'Processing', approvalStatus: null, approvalItem: '', approverName: '' }, byEmail, { silent: true });
   await addComment(approval.ticketId, {
     type: 'system',
     content: `Approval for "${approval.item}" cancelled by ${byEmail}.`,
@@ -140,7 +158,7 @@ export async function syncTicketWithApproval(ticket, approvals, byEmail) {
   const latest = approvals.find((a) => a.status !== 'cancelled');
   if (!latest || latest.status === 'pending') return;
   if (ticket.approvalStatus === latest.status) return;
-  const patch = { approvalStatus: latest.status };
+  const patch = { approvalStatus: latest.status, approvalDecidedBy: latest.decidedByName || latest.approverName || '' };
   if (ticket.status === 'Awaiting Approval') patch.status = 'Processing';
   await updateTicketFields(ticket.id, patch, byEmail, { silent: true });
   await addComment(ticket.id, {

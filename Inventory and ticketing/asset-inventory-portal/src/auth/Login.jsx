@@ -106,7 +106,7 @@ export default function Login() {
           </p>
         ) : (
           <p className="text-center text-xs text-slate-500">
-            New here? Ask your IT administrator for your company&rsquo;s registration link.
+            New here? <Link to="/register" className="font-medium text-brand-400 hover:text-brand-300">Create an account</Link>
           </p>
         )}
       </form>

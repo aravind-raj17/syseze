@@ -7,6 +7,7 @@ import { addComment, deleteComment, reopenTicket, updateComment } from '../../li
 import { isOpenStatus, statusLabel, ticketRef } from '../../ticketConstants';
 import TicketStatusBadge from '../../components/TicketStatusBadge';
 import StatusStepper from '../../components/tickets/StatusStepper';
+import RequesterApprovalCard from '../../components/tickets/RequesterApprovalCard';
 import Conversation, { fullDate } from '../../components/tickets/Conversation';
 import ReplyBox from '../../components/tickets/ReplyBox';
 import RatingCard from '../../components/tickets/RatingCard';
@@ -67,6 +68,7 @@ export default function PortalTicket() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_300px]">
         <div className="flex flex-col gap-5">
           {!open && <RatingCard ticket={ticket} onReopen={() => setReopenOpen(true)} />}
+          {open && <RequesterApprovalCard ticket={ticket} />}
 
           <div className="card p-5 sm:p-6">
             <Conversation
@@ -112,12 +114,6 @@ export default function PortalTicket() {
               {ticket.location && <div className="col-span-2"><dt className="field-label">Location</dt><dd className="mt-1 text-slate-800 dark:text-slate-200">{ticket.location}</dd></div>}
             </dl>
           </div>
-          {ticket.status === 'Awaiting Approval' && (
-            <div className="card flex gap-3 p-4 text-sm text-fuchsia-800 dark:text-fuchsia-200">
-              <Icon name="approval" className="h-5 w-5 shrink-0 text-fuchsia-500" />
-              We are waiting for approval of the cost before we go ahead. We will update you as soon as it is approved.
-            </div>
-          )}
         </aside>
       </div>
 

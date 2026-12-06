@@ -184,7 +184,9 @@ export default function UserManagement() {
                       <span className={`chip ring-1 ring-inset ${ROLE_CHIP[r]}`}>{roleDef(r).short}</span>
                       {u.mustChangePassword && <span className="ml-1 chip bg-slate-100 text-[10px] text-slate-500 dark:bg-slate-800">temp password</span>}
                     </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{r === 'client' ? clientName(u.clientId) : '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                      {r === 'client' ? clientName(u.clientId) : r === 'pending' && u.requestedCompany ? <span className="text-amber-700 dark:text-amber-300" title="What they typed when signing up">Typed: “{u.requestedCompany}”</span> : '—'}
+                    </td>
                     <td className="px-4 py-3 text-xs text-slate-500">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never'}</td>
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-1.5">

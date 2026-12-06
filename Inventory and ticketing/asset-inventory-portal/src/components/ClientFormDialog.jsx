@@ -55,6 +55,9 @@ export default function ClientFormDialog({ open, title, initialValues, saving, o
             <Field label="Contact email" hint="Receives the monthly asset & support report."><input type="email" className="input" value={values.contactEmail} onChange={set('contactEmail')} /></Field>
           </div>
           <Field label="Address"><input className="input" value={values.address} onChange={set('address')} /></Field>
+          <Field label="Other names people use" hint="Comma-separated. When someone signs up and types any of these (or the name/code above) as their company, they are added to this company automatically. Spelling variations and “Pvt Ltd / Sdn Bhd” are handled for you.">
+            <input className="input" placeholder="e.g. ARP, ARP Advisory, ARP Advisory Private Limited" value={values.aliases || ''} onChange={set('aliases')} />
+          </Field>
 
           <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
             <p className="text-sm font-semibold text-slate-900 dark:text-white">Ticket routing &amp; approvals</p>

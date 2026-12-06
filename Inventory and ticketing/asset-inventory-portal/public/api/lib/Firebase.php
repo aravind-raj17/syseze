@@ -143,6 +143,27 @@ final class Firebase
         $this->http('POST', $this->docsBase() . "/{$collection}", json_encode(['fields' => self::encodeFields($fields)]));
     }
 
+    /** Creates a document with a chosen id (fails if it already exists). */
+    public function createDoc(string $collection, string $id, array $fields): void
+    {
+        $this->http('POST', $this->docsBase() . "/{$collection}?documentId=" . rawurlencode($id), json_encode(['fields' => self::encodeFields($fields)]));
+    }
+
+    /** All documents in a (small) collection. */
+    public function listDocs(string $collection): array
+    {
+        $out = [];
+        $token = '';
+        do {
+            $res = $this->http('GET', $this->docsBase() . "/{$collection}?pageSize=300" . ($token ? '&pageToken=' . rawurlencode($token) : ''));
+            foreach ($res['documents'] ?? [] as $d) {
+                $out[] = array_merge(['id' => basename($d['name'])], self::decodeFields($d['fields'] ?? []));
+            }
+            $token = (string) ($res['nextPageToken'] ?? '');
+        } while ($token !== '');
+        return $out;
+    }
+
     /** First document in $collection where $field == $value, or null. */
     public function findOne(string $collection, string $field, string $value): ?array
     {
@@ -162,6 +183,23 @@ final class Firebase
     }
 
     // ------------------------------------------------------ identity admin
+
+    /** Creates an email/password login; returns its uid. Throws 'EMAIL_EXISTS' if taken. */
+    public function createAuthUser(string $email, string $password, string $displayName): string
+    {
+        $res = $this->http('POST', "https://identitytoolkit.googleapis.com/v1/projects/{$this->projectId}/accounts", json_encode([
+            'email' => $email, 'password' => $password, 'displayName' => $displayName, 'emailVerified' => false,
+        ]));
+        if (empty($res['localId'])) {
+            throw new RuntimeException('Account was not created.');
+        }
+        return (string) $res['localId'];
+    }
+
+    public function deleteAuthUser(string $uid): void
+    {
+        $this->http('POST', "https://identitytoolkit.googleapis.com/v1/projects/{$this->projectId}/accounts:delete", json_encode(['localId' => $uid]));
+    }
 
     public function updateAuthUser(string $uid, array $changes): void
     {
@@ -198,7 +236,8 @@ final class Firebase
         }
         if ($status >= 400) {
             error_log("[portal-api] {$method} {$url} -> {$status}: " . substr((string) $raw, 0, 500));
-            throw new RuntimeException("Upstream request failed ({$status}).");
+            $detail = (string) (json_decode((string) $raw, true)['error']['message'] ?? '');
+            throw new RuntimeException("Upstream request failed ({$status})" . ($detail !== '' ? ": {$detail}" : '.'));
         }
         return json_decode((string) $raw, true) ?? [];
     }

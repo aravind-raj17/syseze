@@ -16,6 +16,7 @@ declare(strict_types=1);
  * request body, so the endpoint can't be used as an open mail relay.
  */
 
+use Syseze\PortalApi\CompanyMatch;
 use Syseze\PortalApi\Config;
 use Syseze\PortalApi\Firebase;
 use Syseze\PortalApi\Mail;
@@ -99,6 +100,7 @@ if ($autoload === null || $saPath === null) {
 require $autoload;
 require __DIR__ . '/lib/Firebase.php';
 require __DIR__ . '/lib/Mail.php';
+require __DIR__ . '/lib/CompanyMatch.php';
 
 $raw = file_get_contents('php://input', false, null, 0, 65536) ?: '';
 $body = json_decode($raw, true);
@@ -168,6 +170,37 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
     }
     $fb->patchDoc('approvals', $id, ['notifiedAt' => Firebase::now()]);
     $ticket = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
+    $decider = (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver'));
+
+    // Bring the ticket up to date right away so the requester sees it.
+    if ($ticket) {
+        $patch = [
+            'approvalStatus' => (string) $a['status'],
+            'approvalDecidedAt' => Firebase::now(),
+            'approvalDecidedBy' => $decider,
+            'updatedAt' => Firebase::now(),
+        ];
+        if (($ticket['status'] ?? '') === 'Awaiting Approval') {
+            $patch['status'] = 'Processing';
+        }
+        try {
+            $fb->patchDoc('tickets', $ticket['id'], $patch);
+            $fb->addDoc('ticketComments', [
+                'ticketId' => $ticket['id'],
+                'type' => 'system',
+                'content' => $a['status'] === 'approved'
+                    ? "Approval granted by {$decider} for \"{$a['item']}\". Your technician will now go ahead."
+                    : "{$decider} did not approve \"{$a['item']}\". Your technician will be in touch about next steps.",
+                'authorEmail' => 'system',
+                'authorName' => 'SysEze Service Desk',
+                'visibility' => 'public',
+                'requesterUid' => $ticket['requesterUid'] ?? null,
+                'createdAt' => Firebase::now(),
+            ]);
+        } catch (Throwable $e) {
+            error_log('[portal-api] approval ticket sync: ' . $e->getMessage());
+        }
+    }
     $recipients = array_unique(array_filter([strtolower((string) ($a['requestedBy'] ?? '')), strtolower((string) ($ticket['assignedTo'] ?? ''))]));
     $approved = $a['status'] === 'approved';
     $sent = 0;
@@ -190,7 +223,103 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
         ]);
         $sent += $safeSend($to, (string) ($u['name'] ?? $to), '[' . ($a['ticketRef'] ?? '') . '] Approval ' . $a['status'] . ': ' . $a['item'], $html) ? 1 : 0;
     }
+    // Tell the person who raised the ticket.
+    $reqUser = !empty($ticket['requesterUid']) ? $fb->getDoc('users', (string) $ticket['requesterUid']) : null;
+    if ($ticket && $reqUser && ($reqUser['role'] ?? '') === 'client' && ($reqUser['active'] ?? true) !== false) {
+        $reqEmail = strtolower((string) ($ticket['requester'] ?? $reqUser['email'] ?? ''));
+        $reqName = (string) (($ticket['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
+        $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Update on your request'), Mail::render([
+            'heading' => $approved ? 'Your request has been approved' : 'Your request was not approved',
+            'intro' => "Hi {$reqName},\n" . ($approved
+                ? "{$decider} approved the item below, so your technician will now go ahead. Your ticket is back in progress."
+                : "{$decider} did not approve the item below. Your technician will contact you about the next steps."),
+            'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Item' => (string) $a['item'], 'Decision' => $approved ? 'Approved' : 'Not approved'],
+            'button' => ['label' => 'View your ticket', 'url' => $portal . '/portal/tickets/' . $ticket['id']],
+        ])) ? 1 : 0;
+    }
     respond(['ok' => true, 'sent' => $sent]);
+}
+
+// ------------------------------------------------- public: self-registration
+// Anyone can create a client login. The typed company name is matched to one
+// of our companies; if it can't be matched the account waits ('pending')
+// until an admin assigns it. Admins are emailed about every sign-up.
+if ($action === 'register') {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        fail('Method not allowed.', 405);
+    }
+    if (!RateLimit::hit('register', $ip, 5, 3600)) {
+        fail('Too many sign-up attempts. Please try again later.', 429);
+    }
+    $name = trim(preg_replace('/\s+/', ' ', (string) ($body['name'] ?? '')));
+    $email = strtolower(trim((string) ($body['email'] ?? '')));
+    $company = trim(preg_replace('/\s+/', ' ', (string) ($body['company'] ?? '')));
+    $phone = trim((string) ($body['phone'] ?? ''));
+    $password = (string) ($body['password'] ?? '');
+    if ($name === '' || mb_strlen($name) > 120) {
+        fail('Enter your full name.');
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 200) {
+        fail('Enter a valid email address.');
+    }
+    if (mb_strlen($company) < 2 || mb_strlen($company) > 150) {
+        fail('Enter your company name.');
+    }
+    if (strlen($password) < 10 || strlen($password) > 128 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
+        fail('Use a password of at least 10 characters with letters and numbers.');
+    }
+    if (mb_strlen($phone) > 40) {
+        $phone = mb_substr($phone, 0, 40);
+    }
+
+    $clients = array_values(array_filter($fb->listDocs('clients'), fn ($c) => ($c['active'] ?? true) !== false));
+    $match = CompanyMatch::match($company, $email, $clients);
+
+    try {
+        $uid = $fb->createAuthUser($email, $password, $name);
+    } catch (Throwable $e) {
+        if (str_contains($e->getMessage(), 'EMAIL_EXISTS')) {
+            fail('An account with this email already exists. Sign in, or use “Forgot password” to reset it.', 409);
+        }
+        if (str_contains($e->getMessage(), 'PASSWORD')) {
+            fail('That password is too weak. Use at least 10 characters with letters and numbers.');
+        }
+        error_log('[portal-api] register auth: ' . $e->getMessage());
+        fail('We could not create your account right now. Please try again.', 502);
+    }
+    try {
+        $fb->createDoc('users', $uid, [
+            'name' => $name,
+            'email' => $email,
+            'phone' => $phone,
+            'role' => $match ? 'client' : 'pending',
+            'clientId' => $match ? $match['id'] : '',
+            'requestedCompany' => $company,
+            'active' => true,
+            'mustChangePassword' => false,
+            'createdAt' => Firebase::now(),
+            'createdBy' => 'self-registration',
+        ]);
+    } catch (Throwable $e) {
+        error_log('[portal-api] register profile: ' . $e->getMessage());
+        try { $fb->deleteAuthUser($uid); } catch (Throwable) {}
+        fail('We could not create your account right now. Please try again.', 502);
+    }
+    $audit('user.self_registered', $email, ['uid' => $uid, 'typedCompany' => $company, 'matchedClientId' => $match['id'] ?? null]);
+
+    $admins = array_filter(array_map('trim', explode(',', (string) Config::env('ADMIN_REPORT_EMAIL', ''))));
+    foreach ($admins as $to) {
+        $safeSend($to, 'Admin', $match ? "New portal user: {$name} ({$match['name']})" : "New sign-up needs a company: {$name}", Mail::render([
+            'heading' => $match ? 'A new user registered' : 'A new sign-up needs your attention',
+            'intro' => $match
+                ? "{$name} registered and was added to {$match['name']} automatically. They can raise tickets now."
+                : "{$name} registered but the company they typed did not match any company. Open Users & access and assign them to the right company.",
+            'rows' => ['Name' => $name, 'Email' => $email, 'Company typed' => $company, 'Added to' => $match ? (string) $match['name'] : 'Not assigned yet'],
+            'button' => ['label' => 'Open Users & access', 'url' => $portal . '/admin/users'],
+            'footer' => 'If you do not recognise this person, deactivate their account in Users & access.',
+        ]));
+    }
+    respond(['ok' => true, 'matched' => (bool) $match, 'companyName' => $match['name'] ?? null]);
 }
 
 // --------------------------------------------------- authenticate caller
@@ -268,6 +397,9 @@ switch ($action) {
                     ]), $requesterEmail) ? 1 : 0;
                 }
                 if ($requesterIsClient) {
+                    if ($assigneeEmail !== '') {
+                        $fb->patchDoc('tickets', $ticketId, ['assigneeNotifiedTo' => $assigneeEmail]);
+                    }
                     $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] We have received your request", Mail::render([
                         'heading' => 'We have received your request',
                         'intro' => "Hi {$requesterName},\nThanks for getting in touch. Your request has been logged" . (!empty($t['assignedToName']) ? " and assigned to {$t['assignedToName']}" : '') . '. We will keep you updated by email.',
@@ -287,6 +419,16 @@ switch ($action) {
                         'intro' => ($caller['name'] ?? $callerEmail) . ' assigned this ticket to you.',
                         'rows' => ['Title' => (string) $t['title'], 'Status' => (string) $t['status']] + $ticketRows,
                         'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ])) ? 1 : 0;
+                }
+                if ($requesterIsClient && isStaffUser($assignee) && ($t['assigneeNotifiedTo'] ?? '') !== $assigneeEmail) {
+                    $fb->patchDoc('tickets', $ticketId, ['assigneeNotifiedTo' => $assigneeEmail]);
+                    $techName = (string) (($t['assignedToName'] ?? '') ?: ($assignee['name'] ?? 'a technician'));
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] {$techName} is now handling your request", Mail::render([
+                        'heading' => 'Your request has been assigned',
+                        'intro' => "Hi {$requesterName},\n{$techName} from our IT team is now looking after your request and will be in touch.",
+                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Technician' => $techName, 'Status' => 'In progress'],
+                        'button' => ['label' => 'Track your request', 'url' => $clientUrl],
                     ])) ? 1 : 0;
                 }
                 break;
@@ -414,7 +556,22 @@ switch ($action) {
         if (!$safeSend((string) $a['approverEmail'], (string) $a['approverName'], 'Approval needed: ' . $a['item'] . ' (' . ($a['ticketRef'] ?? '') . ')', $html, (string) ($a['requestedBy'] ?? ''))) {
             fail('The email could not be sent. Check the email settings on the server.', 502);
         }
+        $firstSend = empty($a['emailedAt']);
         $fb->patchDoc('approvals', $id, ['emailedAt' => Firebase::now()]);
+        if ($firstSend) {
+            $t = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
+            $reqUser = $t && !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
+            if ($reqUser && ($reqUser['role'] ?? '') === 'client' && ($reqUser['active'] ?? true) !== false) {
+                $reqEmail = strtolower((string) ($t['requester'] ?? $reqUser['email'] ?? ''));
+                $reqName = (string) (($t['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
+                $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] Waiting for approval', Mail::render([
+                    'heading' => 'Your request is waiting for approval',
+                    'intro' => "Hi {$reqName},\nTo go ahead with your request we need approval for the item below. We have sent it to " . (($a['approverName'] ?? '') ?: 'your approver') . '. We will let you know as soon as they decide.',
+                    'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Item' => (string) $a['item'], 'Approver' => (string) ($a['approverName'] ?? ''), 'Status' => 'Awaiting approval'],
+                    'button' => ['label' => 'View your ticket', 'url' => $portal . '/portal/tickets/' . $t['id']],
+                ]));
+            }
+        }
         respond(['ok' => true]);
     }
 

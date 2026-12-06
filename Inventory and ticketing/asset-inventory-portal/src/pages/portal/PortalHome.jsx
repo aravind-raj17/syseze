@@ -24,6 +24,7 @@ export default function PortalHome() {
   const open = useMemo(() => tickets.filter((t) => isOpenStatus(t.status)), [tickets]);
   const done = useMemo(() => tickets.filter((t) => !isOpenStatus(t.status)), [tickets]);
   const toRate = done.filter((t) => !t.rating);
+  const awaitingApproval = open.filter((t) => t.status === 'Awaiting Approval');
   const list = tab === 'open' ? open : done;
 
   return (
@@ -40,9 +41,10 @@ export default function PortalHome() {
             <Icon name="arrowRight" className="h-4 w-4 transition group-hover:translate-x-0.5" />
           </button>
         </div>
-        <div className="relative z-10 mt-8 grid grid-cols-3 gap-3 sm:max-w-md">
+        <div className="relative z-10 mt-8 grid grid-cols-2 gap-3 sm:max-w-xl sm:grid-cols-4">
           {[
             ['Open', open.length],
+            ['Pending approval', awaitingApproval.length],
             ['Resolved', done.length],
             ['To rate', toRate.length],
           ].map(([label, n]) => (
@@ -103,6 +105,12 @@ export default function PortalHome() {
                       {ticketRef(t)} · {t.category} · updated {timeAgo(t.updatedAt || t.createdAt)}
                       {t.assignedToName ? ` · with ${t.assignedToName}` : ''}
                     </span>
+                    {isOpenStatus(t.status) && t.approvalStatus === 'pending' && (
+                      <span className="mt-1 block text-xs font-medium text-fuchsia-600 dark:text-fuchsia-300">Waiting for approval{t.approverName ? ` from ${t.approverName}` : ''}</span>
+                    )}
+                    {isOpenStatus(t.status) && t.approvalStatus === 'approved' && (
+                      <span className="mt-1 block text-xs font-medium text-emerald-600 dark:text-emerald-300">Approved · work in progress</span>
+                    )}
                   </span>
                   <Icon name="chevronRight" className="h-5 w-5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500" />
                 </button>

@@ -38,4 +38,5 @@ export const EMPTY_CLIENT_FORM = {
   defaultAssigneeEmail: '',
   approverName: '',
   approverEmail: '',
+  aliases: '',
 };
