@@ -68,6 +68,5 @@ jobs:
         run: |
           if [ -z "$SA_JSON" ]; then echo "::notice::FIREBASE_SERVICE_ACCOUNT not set; publish firestore.rules manually."; exit 0; fi
           printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          npx --yes firebase-tools@latest deploy --only firestore:rules --project asset-inventory-portal --non-interactive
+          php scripts/deploy-firestore-rules.php "$RUNNER_TEMP/sa.json" firestore.rules
           rm -f "$RUNNER_TEMP/sa.json"
