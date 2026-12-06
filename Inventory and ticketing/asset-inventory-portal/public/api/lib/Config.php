@@ -87,6 +87,22 @@ final class Config
         return is_file($p) ? $p : null;
     }
 
+    /** Microsoft 365 via Graph (Entra ID app registration, client credentials). */
+    public static function graphConfigured(): bool
+    {
+        foreach (['GRAPH_TENANT_ID', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET', 'MAIL_FROM'] as $k) {
+            if (!self::env($k)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static function mailConfigured(): bool
+    {
+        return self::graphConfigured() || self::smtpConfigured();
+    }
+
     public static function smtpConfigured(): bool
     {
         foreach (['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL'] as $k) {
@@ -99,6 +115,6 @@ final class Config
 
     public static function portalUrl(): string
     {
-        return rtrim(self::env('PORTAL_URL', 'https://assets.syseze.com'), '/');
+        return rtrim(self::env('PORTAL_URL', 'https://tickets.syseze.com'), '/');
     }
 }

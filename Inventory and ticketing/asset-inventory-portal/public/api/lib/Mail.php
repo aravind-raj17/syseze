@@ -7,7 +7,10 @@ namespace Syseze\PortalApi;
 use PHPMailer\PHPMailer\PHPMailer;
 use RuntimeException;
 
-/** Branded transactional email over the same SMTP account as the monthly report. */
+/**
+ * Branded transactional email. Sends through Microsoft 365 (Graph API) when
+ * GRAPH_* settings are present, otherwise over SMTP.
+ */
 final class Mail
 {
     public static function e(?string $s): string
@@ -58,11 +61,15 @@ final class Mail
 
     public static function send(string $to, string $toName, string $subject, string $html, ?string $replyTo = null): void
     {
-        if (!Config::smtpConfigured()) {
+        if (!Config::mailConfigured()) {
             throw new RuntimeException('Email is not configured on the server.');
         }
         if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
             throw new RuntimeException('Invalid recipient.');
+        }
+        if (Config::graphConfigured()) {
+            self::sendGraph($to, $toName, $subject, $html, $replyTo);
+            return;
         }
         $mail = new PHPMailer(true);
         $mail->CharSet = 'UTF-8';
@@ -89,5 +96,73 @@ final class Mail
             error_log('[portal-api] mail to ' . $to . ' failed: ' . $mail->ErrorInfo);
             throw new RuntimeException('The email could not be sent.');
         }
+    }
+
+    private static ?array $graphToken = null;
+
+    private static function graphToken(): string
+    {
+        if (self::$graphToken && self::$graphToken['exp'] > time() + 60) {
+            return self::$graphToken['token'];
+        }
+        $res = self::http('POST', 'https://login.microsoftonline.com/' . rawurlencode((string) Config::env('GRAPH_TENANT_ID')) . '/oauth2/v2.0/token', [
+            'Content-Type: application/x-www-form-urlencoded',
+        ], http_build_query([
+            'client_id' => Config::env('GRAPH_CLIENT_ID'),
+            'client_secret' => Config::env('GRAPH_CLIENT_SECRET'),
+            'scope' => 'https://graph.microsoft.com/.default',
+            'grant_type' => 'client_credentials',
+        ]));
+        $json = json_decode($res['body'], true);
+        if ($res['status'] !== 200 || empty($json['access_token'])) {
+            error_log('[portal-api] graph token failed: HTTP ' . $res['status'] . ' ' . substr($res['body'], 0, 300));
+            throw new RuntimeException('The email could not be sent.');
+        }
+        self::$graphToken = ['token' => $json['access_token'], 'exp' => time() + (int) ($json['expires_in'] ?? 3000)];
+        return self::$graphToken['token'];
+    }
+
+    private static function sendGraph(string $to, string $toName, string $subject, string $html, ?string $replyTo): void
+    {
+        $message = [
+            'subject' => preg_replace('/[\r\n]+/', ' ', $subject),
+            'body' => ['contentType' => 'HTML', 'content' => $html],
+            'toRecipients' => [['emailAddress' => ['address' => $to, 'name' => preg_replace('/[\r\n]+/', ' ', $toName)]]],
+        ];
+        if ($replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
+            $message['replyTo'] = [['emailAddress' => ['address' => $replyTo]]];
+        }
+        $from = (string) Config::env('MAIL_FROM');
+        $res = self::http('POST', 'https://graph.microsoft.com/v1.0/users/' . rawurlencode($from) . '/sendMail', [
+            'Authorization: Bearer ' . self::graphToken(),
+            'Content-Type: application/json',
+        ], json_encode(['message' => $message, 'saveToSentItems' => true], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        if ($res['status'] !== 202) {
+            error_log('[portal-api] graph sendMail to ' . $to . ' failed: HTTP ' . $res['status'] . ' ' . substr($res['body'], 0, 300));
+            throw new RuntimeException('The email could not be sent.');
+        }
+    }
+
+    /** @return array{status:int, body:string} */
+    private static function http(string $method, string $url, array $headers, string $body): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_CONNECTTIMEOUT => 10,
+        ]);
+        $out = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($out === false) {
+            error_log('[portal-api] http ' . $url . ' failed: ' . $err);
+            return ['status' => 0, 'body' => ''];
+        }
+        return ['status' => $status, 'body' => (string) $out];
     }
 }

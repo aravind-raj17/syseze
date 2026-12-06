@@ -105,7 +105,7 @@ export default function Settings() {
         <p className="text-sm text-slate-500 dark:text-slate-400">Notification emails, approval emails, temporary passwords and login lockouts use the server API.</p>
         <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
           <StatusRow ok={health ? health.ok : undefined} label="Server API reachable" help={health && !health.ok ? 'The PHP API did not respond. Tickets still work; emails will not be sent.' : undefined} />
-          <StatusRow ok={health ? !!health.email : undefined} label="Outgoing email (SMTP) configured" help="Needed for ticket notifications, approval emails and feedback requests." />
+          <StatusRow ok={health ? !!health.email : undefined} label={health?.emailVia === 'microsoft365' ? 'Outgoing email configured (Microsoft 365)' : 'Outgoing email configured'} help="Needed for ticket notifications, approval emails and feedback requests." />
           <StatusRow ok={health ? !!health.admin : undefined} label="Firebase service account configured" help="Needed for temporary passwords, disabling logins and approval notifications." />
           <StatusRow ok={health ? !!health.adminReport : undefined} label="Monthly report recipient set" help="ADMIN_REPORT_EMAIL in the server .env receives the per-company monthly ticket report." />
         </div>

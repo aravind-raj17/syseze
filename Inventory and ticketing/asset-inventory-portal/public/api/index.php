@@ -62,7 +62,8 @@ $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
 if ($action === 'health') {
     respond([
         'ok' => true,
-        'email' => Config::smtpConfigured() && Config::vendorAutoload() !== null,
+        'email' => (Config::graphConfigured() || (Config::smtpConfigured() && Config::vendorAutoload() !== null)),
+        'emailVia' => Config::graphConfigured() ? 'microsoft365' : (Config::smtpConfigured() ? 'smtp' : null),
         'admin' => Config::serviceAccountPath() !== null && Config::vendorAutoload() !== null,
         'adminReport' => (bool) Config::env('ADMIN_REPORT_EMAIL'),
     ]);
@@ -392,7 +393,7 @@ switch ($action) {
         if (!empty($a['emailedAt']) && strtotime((string) $a['emailedAt']) > time() - 120) {
             fail('An email was sent less than 2 minutes ago. Please wait before resending.', 429);
         }
-        if (!Config::smtpConfigured()) {
+        if (!Config::mailConfigured()) {
             fail('Email is not configured on the server.', 503);
         }
         $url = $portal . '/approve/' . $id;
@@ -411,7 +412,7 @@ switch ($action) {
             'footer' => 'This link is personal to you and expires in 14 days. No login is needed.',
         ]);
         if (!$safeSend((string) $a['approverEmail'], (string) $a['approverName'], 'Approval needed: ' . $a['item'] . ' (' . ($a['ticketRef'] ?? '') . ')', $html, (string) ($a['requestedBy'] ?? ''))) {
-            fail('The email could not be sent. Check the SMTP settings.', 502);
+            fail('The email could not be sent. Check the email settings on the server.', 502);
         }
         $fb->patchDoc('approvals', $id, ['emailedAt' => Firebase::now()]);
         respond(['ok' => true]);

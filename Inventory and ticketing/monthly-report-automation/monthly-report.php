@@ -6,7 +6,8 @@ declare(strict_types=1);
  * Monthly Asset & Support Report — run via Hostinger cron on the 1st of
  * every month. Pulls clients/assets/employees/tickets from Firestore (REST
  * API + service account, no Admin SDK needed), builds one branded .xlsx per
- * client, and emails it to that client's contactEmail via SMTP.
+ * client, and emails it to that client's contactEmail via Microsoft 365
+ * (Graph API) or SMTP.
  *
  * Usage (CLI only — never expose this path under a web-accessible directory,
  * the service account key it loads can read/write the entire database):
@@ -17,6 +18,7 @@ require __DIR__ . '/vendor/autoload.php';
 
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Syseze\MonthlyReport\FirestoreClient;
+use Syseze\MonthlyReport\GraphMailer;
 use Syseze\MonthlyReport\Logger;
 use Syseze\MonthlyReport\Mailer;
 use Syseze\MonthlyReport\ReportBuilder;
@@ -29,7 +31,10 @@ try {
         Dotenv\Dotenv::createImmutable($root)->load();
     }
 
-    $required = ['SERVICE_ACCOUNT_PATH', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL', 'SMTP_FROM_NAME'];
+    $useGraph = !empty($_ENV['GRAPH_CLIENT_ID']);
+    $required = $useGraph
+        ? ['SERVICE_ACCOUNT_PATH', 'GRAPH_TENANT_ID', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET', 'MAIL_FROM']
+        : ['SERVICE_ACCOUNT_PATH', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL', 'SMTP_FROM_NAME'];
     foreach ($required as $key) {
         if (empty($_ENV[$key])) {
             throw new RuntimeException("Missing required .env value: {$key}");
@@ -41,7 +46,12 @@ try {
         : $root . '/' . $_ENV['SERVICE_ACCOUNT_PATH'];
 
     $firestore = new FirestoreClient($serviceAccountPath);
-    $mailer = new Mailer(
+    $mailer = $useGraph ? new GraphMailer(
+        tenantId: $_ENV['GRAPH_TENANT_ID'],
+        clientId: $_ENV['GRAPH_CLIENT_ID'],
+        clientSecret: $_ENV['GRAPH_CLIENT_SECRET'],
+        fromEmail: $_ENV['MAIL_FROM'],
+    ) : new Mailer(
         host: $_ENV['SMTP_HOST'],
         port: (int) $_ENV['SMTP_PORT'],
         username: $_ENV['SMTP_USER'],
@@ -132,7 +142,7 @@ try {
             $stats = ReportBuilder::monthlyTicketStats($clients, $tickets, $periodStart, $periodEnd);
             $adminFile = $tmpDir . '/' . uniqid('admin-report-', true) . '.xlsx';
             (new Xlsx($reportBuilder->buildAdminTicketReport($stats, $monthLabel)))->save($adminFile);
-            $portalUrl = rtrim((string) ($_ENV['PORTAL_URL'] ?? 'https://assets.syseze.com'), '/');
+            $portalUrl = rtrim((string) ($_ENV['PORTAL_URL'] ?? 'https://tickets.syseze.com'), '/');
             foreach (array_filter(array_map('trim', explode(',', $adminEmail))) as $to) {
                 $mailer->sendReport(
                     $to,
