@@ -54,7 +54,7 @@ export default function TriagePanel({ ticket, client, onPick, onTriage, onFallba
       {pickedInfo?.needsApproval && (
         <div className="flex flex-col gap-3 rounded-xl border border-fuchsia-200 bg-fuchsia-50/40 p-4 dark:border-fuchsia-500/30 dark:bg-fuchsia-500/5">
           <p className="text-sm text-slate-700 dark:text-slate-200">
-            <strong>{pickedInfo.label}</strong> — who should approve it? They will get an email showing this request as {ticket.requesterName || 'the user'} wrote it, with Approve / Reject buttons.
+            <strong>{pickedInfo.label}</strong> — select the business sponsor who approves it.
           </p>
           <ApprovalSender key={picked} ticket={ticket} client={client} typeKey={picked} beforeSend={() => onTriage(picked)} sendLabel="Send for approval" onFallback={onFallback}>
             <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => onPick(picked)}>Triage only, send later</button>

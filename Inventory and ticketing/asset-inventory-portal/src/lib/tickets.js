@@ -233,6 +233,27 @@ export async function setTicketType(ticket, type, actor) {
   if (!ticket.assignedTo) notify('ticket_assigned', { ticketId: ticket.id });
 }
 
+// Wrong type chosen? Put the ticket back in triage so it can be classified
+// again (any pending approval is cancelled by the caller first).
+export async function sendBackToTriage(ticket, actor) {
+  await updateDoc(doc(db, 'tickets', ticket.id), {
+    type: null,
+    triagedAt: null,
+    triagedBy: null,
+    triagedByName: null,
+    status: 'New',
+    approvalStatus: null,
+    updatedAt: serverTimestamp(),
+  });
+  await addComment(ticket.id, {
+    type: 'system',
+    content: `Sent back to triage by ${actor.name || actor.email}${ticket.type ? ` (was ${typeLabel(ticket.type)})` : ''}.`,
+    authorEmail: actor.email,
+    visibility: 'internal',
+    requesterUid: ticket.requesterUid || null,
+  }, { touch: false });
+}
+
 // The technician's single way to finish a ticket: pick a resolution and
 // explain it. The note is posted to the conversation (emailed with the
 // closure notice, not as a separate reply) and the ticket goes to Closed.

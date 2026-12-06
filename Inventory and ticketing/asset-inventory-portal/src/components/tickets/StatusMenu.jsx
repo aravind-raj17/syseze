@@ -14,7 +14,7 @@ const BTN = {
 // Jira-style status button: shows where the ticket is and, when clicked,
 // only the moves that make sense from here. Finishing a ticket ("Resolve"
 // or "Cancel request") always goes through the Close dialog.
-export default function StatusMenu({ ticket, busy, onStatus, onClose }) {
+export default function StatusMenu({ ticket, busy, onStatus, onClose, onRetriage }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -32,6 +32,7 @@ export default function StatusMenu({ ticket, busy, onStatus, onClose }) {
     ? [
         ticket.status !== 'Processing' && { key: 'Processing', label: 'In progress', hint: 'Work on it now' },
         ticket.status !== 'Pending' && { key: 'Pending', label: 'Waiting on user', hint: 'Paused until the requester replies' },
+        onRetriage && { key: '__triage', label: 'Back to triage', hint: 'Wrong type? Classify it again' },
         { divider: true },
         { key: '__resolve', label: 'Resolve…', hint: 'Done, fixed or fulfilled', tone: 'good' },
         { key: '__cancel', label: 'Cancel request…', hint: 'Cancelled, rejected, duplicate…', tone: 'bad' },
@@ -42,6 +43,7 @@ export default function StatusMenu({ ticket, busy, onStatus, onClose }) {
     setOpen(false);
     if (k === '__resolve') onClose('completed');
     else if (k === '__cancel') onClose('cancelled');
+    else if (k === '__triage') onRetriage();
     else onStatus(k);
   };
 

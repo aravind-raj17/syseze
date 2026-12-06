@@ -3,7 +3,6 @@ import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
 import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
 import { approvalCost, ticketRef, typeLabel } from '../../ticketConstants';
-import Avatar from '../ui/Avatar';
 import Modal from '../ui/Modal';
 import Icon from '../ui/Icon';
 import { useToast } from '../ui/Toast';
@@ -35,57 +34,6 @@ function mailtoFor(a) {
 
 const norm = (e) => (e || '').trim().toLowerCase();
 
-// Type-ahead over the company's registered people; business sponsors first.
-function SponsorPicker({ candidates, name, email, onPick, onName, onEmail }) {
-  const [open, setOpen] = useState(false);
-  const q = name.trim().toLowerCase();
-  const matches = candidates
-    .filter((c) => !q || c.name.toLowerCase().includes(q) || c.email.includes(q))
-    .slice(0, 8);
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-        <label htmlFor="sponsor-name">Business sponsor (approver)</label>
-        <input
-          id="sponsor-name"
-          className="input"
-          autoComplete="off"
-          value={name}
-          placeholder="Start typing a name…"
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onChange={(e) => { onName(e.target.value); setOpen(true); }}
-        />
-        {open && matches.length > 0 && (
-          <ul className="mt-1 max-h-56 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-            {matches.map((c) => (
-              <li key={c.email}>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(c); setOpen(false); }}
-                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
-                  <Avatar name={c.name} size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-slate-900 dark:text-white">{c.name}</span>
-                    <span className="block truncate text-xs font-normal text-slate-500">{c.email}</span>
-                  </span>
-                  {c.sponsor && <span className="chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {email && candidates.some((c) => c.email === email) ? (
-        <p className="-mt-1 text-xs text-slate-500">{email}</p>
-      ) : (
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-          Sponsor email
-          <input type="email" className="input" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="Not registered? Type their email" />
-        </label>
-      )}
-    </div>
-  );
-}
-
 // People who can approve: active users of this ticket's company (sponsors
 // first), plus the company's default approver. Never the person who raised
 // the ticket, and never the technician asking.
@@ -113,16 +61,15 @@ export function ApprovalSender({ ticket, client, typeKey, beforeSend, sendLabel 
   const { me } = useAuth();
   const toast = useToast();
   const candidates = useSponsorCandidates(ticket, client);
-  const only = candidates.filter((c) => c.sponsor);
-  const [name, setName] = useState(only.length === 1 ? only[0].name : '');
-  const [email, setEmail] = useState(only.length === 1 ? only[0].email : '');
+  const sponsors = candidates.filter((c) => c.sponsor);
+  const [email, setEmail] = useState(sponsors.length === 1 ? sponsors[0].email : '');
+  const chosen = candidates.find((c) => c.email === email);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const send = async () => {
-    if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) return setError('Choose the business sponsor (name and a valid email).');
-    if (norm(email) === norm(ticket.requester)) return setError('The approver must be someone other than the person who raised this request.');
-    if (norm(email) === norm(me.email)) return setError('You cannot approve your own request. Choose the business sponsor.');
+    if (!chosen) return setError('Select the business sponsor.');
+    const name = chosen.name;
     setSaving(true);
     setError('');
     try {
@@ -140,20 +87,29 @@ export function ApprovalSender({ ticket, client, typeKey, beforeSend, sendLabel 
 
   return (
     <div className="flex flex-col gap-3">
-      <SponsorPicker
-        candidates={candidates}
-        name={name}
-        email={email}
-        onPick={(c) => { setName(c.name); setEmail(c.email); setError(''); }}
-        onName={(v) => { setName(v); setEmail(''); }}
-        onEmail={setEmail}
-      />
-      {candidates.length === 0 && (
-        <p className="text-xs text-slate-500">No registered people for this company yet — type the sponsor’s name and email. Tick <strong>Business sponsor</strong> on people in Users &amp; access so they are suggested here.</p>
+      {candidates.length > 0 ? (
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+          Business sponsor
+          <select className="input" value={email} onChange={(e) => { setEmail(e.target.value); setError(''); }}>
+            <option value="">Select the business sponsor…</option>
+            {sponsors.length > 0 && (
+              <optgroup label="Business sponsors">
+                {sponsors.map((c) => <option key={c.email} value={c.email}>{c.name}</option>)}
+              </optgroup>
+            )}
+            {candidates.some((c) => !c.sponsor) && (
+              <optgroup label={sponsors.length ? 'Other people at this company' : 'People at this company'}>
+                {candidates.filter((c) => !c.sponsor).map((c) => <option key={c.email} value={c.email}>{c.name}</option>)}
+              </optgroup>
+            )}
+          </select>
+        </label>
+      ) : (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">Nobody from this company can approve yet. In <strong>Users &amp; access</strong>, tick <strong>Business sponsor</strong> on the right person, then come back.</p>
       )}
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn btn-primary" disabled={saving} onClick={send}>
+        <button type="button" className="btn btn-primary" disabled={saving || candidates.length === 0} onClick={send}>
           <Icon name="send" className="h-4 w-4" /> {saving ? 'Sending…' : sendLabel}
         </button>
         {children}

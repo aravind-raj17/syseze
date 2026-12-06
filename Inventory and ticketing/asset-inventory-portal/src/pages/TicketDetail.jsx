@@ -7,8 +7,8 @@ import { useClientAssets } from '../hooks/useClientAssets';
 import { useUsers } from '../hooks/useUsers';
 import { useTicketApprovals } from '../hooks/useApprovals';
 import { useAuth } from '../auth/AuthContext';
-import { addComment, assignTicket, closeTicket, setTicketType, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
-import { syncTicketWithApproval } from '../lib/approvals';
+import { addComment, assignTicket, closeTicket, sendBackToTriage, setTicketType, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
+import { cancelApproval, syncTicketWithApproval } from '../lib/approvals';
 import { PERMISSIONS } from '../roleConstants';
 import {
   IMPACT_LEVELS,
@@ -110,6 +110,10 @@ export default function TicketDetail() {
     await setTicketType(ticket, type, me);
   }, `${untriaged ? 'Triaged as' : 'Type changed to'} ${typeLabel(type)}.`);
   const untriaged = needsTriage(ticket);
+  const backToTriage = () => run(async () => {
+    for (const a of approvals.filter((x) => x.status === 'pending')) await cancelApproval(a, me.email);
+    await sendBackToTriage(ticket, me);
+  }, 'Sent back to triage. Choose the right type.');
   const resolution = resolutionOf(ticket.resolution);
   const assignTo = (email) => {
     const person = staff.find((s) => s.email === email);
@@ -147,7 +151,7 @@ export default function TicketDetail() {
                 <Icon name="user" className="h-4 w-4" /> Assign to me
               </button>
             )}
-            <StatusMenu ticket={ticket} busy={busy} onStatus={setStatus} onClose={(r) => setCloseOpen(r)} />
+            <StatusMenu ticket={ticket} busy={busy} onStatus={setStatus} onClose={(r) => setCloseOpen(r)} onRetriage={!untriaged ? backToTriage : undefined} />
           </div>
         </div>
       </div>
@@ -266,11 +270,10 @@ export default function TicketDetail() {
             <p className="text-sm font-semibold text-slate-900 dark:text-white">Details</p>
             <div className="grid grid-cols-2 gap-3">
               <SidebarField label="Type">
-                <select className="input" value={untriaged ? '' : ticket.type} disabled={busy} onChange={(e) => e.target.value && pickType(e.target.value)}>
-                  {untriaged && <option value="" disabled>Needs triage</option>}
-                  {TICKET_TYPE_INFO.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-                  {!untriaged && !typeInfo(ticket.type) && <option value={ticket.type}>{typeLabel(ticket.type)}</option>}
-                </select>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-slate-700 dark:text-slate-200">{untriaged ? 'Needs triage' : typeLabel(ticket.type)}</span>
+                  {!untriaged && open && <button type="button" disabled={busy} onClick={backToTriage} className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">Change</button>}
+                </div>
               </SidebarField>
               <SidebarField label="Category">
                 <select className="input" value={ticket.category} onChange={(e) => patch({ category: e.target.value })}>
