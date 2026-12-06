@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { useTickets } from '../../hooks/useTickets';
+import { useUsers } from '../../hooks/useUsers';
 import { useAllApprovals } from '../../hooks/useApprovals';
 import { PERMISSIONS as P } from '../../roleConstants';
 import { isOpenStatus } from '../../ticketConstants';
@@ -71,6 +72,8 @@ export default function StaffShell({ children }) {
     () => tickets.filter((t) => isOpenStatus(t.status) && (t.assignedTo || '').toLowerCase() === me.email.toLowerCase()).length,
     [tickets, me.email],
   );
+  const { users } = useUsers();
+  const pendingAccounts = useMemo(() => users.filter((u) => u.role === 'pending' && u.active !== false).length, [users]);
   const pendingApprovals = useMemo(() => approvals.filter((a) => a.status === 'pending').length, [approvals]);
 
   const handleLogout = async () => {
@@ -107,7 +110,7 @@ export default function StaffShell({ children }) {
         {(can(P.REPORTS) || can(P.USERS_MANAGE) || can(P.USERS_RESET) || can(P.SETTINGS)) && (
           <Section title="Administration">
             {can(P.REPORTS) && <NavItem to="/reports" icon="chart" label="Reports" onClick={close} />}
-            {(can(P.USERS_MANAGE) || can(P.USERS_RESET)) && <NavItem to="/admin/users" icon="users" label="Users & access" onClick={close} />}
+            {(can(P.USERS_MANAGE) || can(P.USERS_RESET)) && <NavItem to={pendingAccounts ? '/admin/users?tab=pending' : '/admin/users'} icon="users" label="Users & access" badge={pendingAccounts} onClick={close} />}
             {can(P.SETTINGS) && <NavItem to="/settings" icon="settings" label="Settings" onClick={close} />}
           </Section>
         )}

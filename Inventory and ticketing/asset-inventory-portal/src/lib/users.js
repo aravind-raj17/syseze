@@ -188,3 +188,13 @@ export async function logAudit(action, actorEmail, details = {}) {
     console.warn('audit log write failed', err.message);
   }
 }
+
+// Self-registered accounts wait as 'pending' until an admin or technician
+// approves them (server side, so technicians can do it too).
+export async function approveAccount(uid, clientId) {
+  await callApi('approve_account', { uid, clientId });
+}
+
+export async function declineAccount(uid) {
+  await callApi('decline_account', { uid });
+}

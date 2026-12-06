@@ -420,8 +420,11 @@ if ($action === 'register') {
             'name' => $name,
             'email' => $email,
             'phone' => $phone,
-            'role' => $match ? 'client' : 'pending',
-            'clientId' => $match ? $match['id'] : '',
+            // Every sign-up waits for an admin or technician to approve it.
+            // The matched company is only a suggestion for the approver.
+            'role' => 'pending',
+            'clientId' => '',
+            'suggestedClientId' => $match ? $match['id'] : '',
             'requestedCompany' => $company,
             'active' => true,
             'mustChangePassword' => false,
@@ -437,17 +440,15 @@ if ($action === 'register') {
 
     $admins = array_filter(array_map('trim', explode(',', (string) Config::env('ADMIN_REPORT_EMAIL', ''))));
     foreach ($admins as $to) {
-        $safeSend($to, 'Admin', $match ? "New portal user: {$name} ({$match['name']})" : "New sign-up needs a company: {$name}", Mail::render([
-            'heading' => $match ? 'A new user registered' : 'A new sign-up needs your attention',
-            'intro' => $match
-                ? "{$name} registered and was added to {$match['name']} automatically. They can raise tickets now."
-                : "{$name} registered but the company they typed did not match any company. Open Users & access and assign them to the right company.",
-            'rows' => ['Name' => $name, 'Email' => $email, 'Company typed' => $company, 'Added to' => $match ? (string) $match['name'] : 'Not assigned yet'],
-            'button' => ['label' => 'Open Users & access', 'url' => $portal . '/admin/users'],
+        $safeSend($to, 'Admin', "Account waiting for approval: {$name}", Mail::render([
+            'heading' => 'A new account is waiting for approval',
+            'intro' => "{$name} registered on the Service Desk. They cannot sign in to raise requests until an admin or technician approves the account.",
+            'rows' => ['Name' => $name, 'Email' => $email, 'Company typed' => $company, 'Suggested company' => $match ? (string) $match['name'] : 'No match — choose one when approving'],
+            'button' => ['label' => 'Review and approve', 'url' => $portal . '/admin/users?tab=pending'],
             'footer' => 'If you do not recognise this person, deactivate their account in Users & access.',
         ]));
     }
-    respond(['ok' => true, 'matched' => (bool) $match, 'companyName' => $match['name'] ?? null]);
+    respond(['ok' => true, 'pending' => true]);
 }
 
 // --------------------------------------------------- authenticate caller
@@ -777,6 +778,63 @@ switch ($action) {
     }
 
     // ---------------------------------------------------------- set_disabled
+    // ------------------------------------------- approve / decline sign-ups
+    // Admins and technicians decide on self-registered accounts.
+    case 'approve_account': {
+        if (!$callerIsStaff) {
+            fail('Access denied.', 403);
+        }
+        $uid = (string) ($body['uid'] ?? '');
+        $target = $fb->getDoc('users', $uid);
+        if (!$target || ($target['role'] ?? '') !== 'pending' || ($target['active'] ?? true) === false) {
+            fail('This account is no longer waiting for approval.', 409);
+        }
+        $clientId = (string) ($body['clientId'] ?? '');
+        $client = $clientId !== '' ? $fb->getDoc('clients', $clientId) : null;
+        if (!$client || ($client['active'] ?? true) === false) {
+            fail('Choose the company this person belongs to.');
+        }
+        $fb->patchDoc('users', $uid, [
+            'role' => 'client',
+            'clientId' => $clientId,
+            'approvedAt' => Firebase::now(),
+            'approvedBy' => $callerEmail,
+            'approvedByName' => (string) ($caller['name'] ?? $callerEmail),
+        ]);
+        $audit('user.approved', $callerEmail, ['uid' => $uid, 'email' => $target['email'] ?? '', 'clientId' => $clientId]);
+        $uName = (string) (($target['name'] ?? '') ?: $target['email']);
+        $safeSend((string) $target['email'], $uName, 'Your SysEze Service Desk account is approved', Mail::render([
+            'heading' => 'Your account is approved',
+            'intro' => "Hi {$uName},\nYour Service Desk account has been approved. You can now sign in with the email and password you registered with, and raise requests or report issues.",
+            'rows' => ['Email' => (string) $target['email'], 'Company' => (string) ($client['name'] ?? '')],
+            'button' => ['label' => 'Sign in', 'url' => $portal . '/login'],
+        ]));
+        respond(['ok' => true]);
+    }
+
+    case 'decline_account': {
+        if (!$callerIsStaff) {
+            fail('Access denied.', 403);
+        }
+        $uid = (string) ($body['uid'] ?? '');
+        $target = $fb->getDoc('users', $uid);
+        if (!$target || ($target['role'] ?? '') !== 'pending') {
+            fail('This account is no longer waiting for approval.', 409);
+        }
+        $fb->patchDoc('users', $uid, [
+            'active' => false,
+            'declinedAt' => Firebase::now(),
+            'declinedBy' => $callerEmail,
+        ]);
+        try {
+            $fb->updateAuthUser($uid, ['disableUser' => true, 'validSince' => (string) time()]);
+        } catch (Throwable $e) {
+            error_log('[portal-api] decline_account disable: ' . $e->getMessage());
+        }
+        $audit('user.declined', $callerEmail, ['uid' => $uid, 'email' => $target['email'] ?? '']);
+        respond(['ok' => true]);
+    }
+
     case 'set_disabled': {
         if (!$callerIsAdmin) {
             fail('Access denied.', 403);

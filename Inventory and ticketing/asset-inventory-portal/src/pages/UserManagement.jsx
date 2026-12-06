@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useUsers } from '../hooks/useUsers';
 import { useClients } from '../hooks/useClients';
-import { createUserWithRole, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
+import { approveAccount, createUserWithRole, declineAccount, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
 import { useAuth } from '../auth/AuthContext';
 import { PERMISSIONS, roleDef, normalizeRole } from '../roleConstants';
 import UserFormDialog, { RolePicker } from '../components/UserFormDialog';
@@ -28,7 +29,11 @@ export default function UserManagement() {
   const { clients } = useClients();
   const canManage = can(PERMISSIONS.USERS_MANAGE);
 
-  const [tab, setTab] = useState(canManage ? 'staff' : 'client');
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get('tab') === 'pending' ? 'pending' : canManage ? 'staff' : 'client');
+  const [companyFor, setCompanyFor] = useState({}); // pending uid -> chosen clientId
+  const [decideBusy, setDecideBusy] = useState('');
+  const [declineTarget, setDeclineTarget] = useState(null);
   const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -53,8 +58,8 @@ export default function UserManagement() {
   }, [users]);
 
   const tabs = canManage
-    ? [['staff', 'Staff'], ['client', 'Client users'], ['pending', 'Pending'], ['inactive', 'Deactivated']]
-    : [['client', 'Client users']];
+    ? [['staff', 'Staff'], ['client', 'Client users'], ['pending', 'Waiting for approval'], ['inactive', 'Deactivated']]
+    : [['pending', 'Waiting for approval'], ['client', 'Client users']];
 
   const rows = (groups[tab] || []).filter((u) => {
     const q = search.trim().toLowerCase();
@@ -64,6 +69,37 @@ export default function UserManagement() {
   // Technicians/helpdesk may reset client passwords only; admins anyone but
   // themselves (use My account for that).
   const canResetFor = (u) => u.id !== currentUser.uid && (canManage || normalizeRole(u.role) === 'client');
+
+  const activeClients = clients.filter((c) => c.active !== false);
+  const chosenCompany = (u) => companyFor[u.id] ?? (activeClients.some((c) => c.id === u.suggestedClientId) ? u.suggestedClientId : '');
+
+  const approve = async (u) => {
+    const clientId = chosenCompany(u);
+    if (!clientId) return toast(`Choose the company for ${u.name || u.email} first.`, 'error');
+    setDecideBusy(u.id);
+    try {
+      await approveAccount(u.id, clientId);
+      toast(`Approved ${u.email}. They have been emailed that they can sign in.`);
+    } catch (err) {
+      toast(err.message || 'Could not approve the account.', 'error');
+    } finally {
+      setDecideBusy('');
+    }
+  };
+
+  const decline = async () => {
+    const u = declineTarget;
+    setDeclineTarget(null);
+    setDecideBusy(u.id);
+    try {
+      await declineAccount(u.id);
+      toast(`Declined ${u.email}. They cannot sign in.`);
+    } catch (err) {
+      toast(err.message || 'Could not decline the account.', 'error');
+    } finally {
+      setDecideBusy('');
+    }
+  };
 
   const handleCreate = async (values) => {
     setSaving(true);
@@ -121,17 +157,17 @@ export default function UserManagement() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="page-title">Users &amp; access</h1>
-          <p className="page-subtitle">{canManage ? 'Create staff logins, approve sign-ups and control what everyone can do.' : 'Help client users who are locked out by resetting their password.'}</p>
+          <p className="page-subtitle">{canManage ? 'Create staff logins, approve sign-ups and control what everyone can do.' : 'Approve new accounts, and help client users who are locked out by resetting their password.'}</p>
         </div>
         {canManage && (
           <button type="button" onClick={() => setFormOpen(true)} className="btn btn-primary"><Icon name="plus" className="h-4 w-4" /> Create user</button>
         )}
       </div>
 
-      {canManage && groups.pending.length > 0 && tab !== 'pending' && (
+      {groups.pending.length > 0 && tab !== 'pending' && (
         <button type="button" onClick={() => setTab('pending')} className="flex items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-left text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/20">
           <Icon name="alert" className="h-5 w-5" />
-          {groups.pending.length} account(s) are waiting for a role. Review them.
+          {groups.pending.length} new account{groups.pending.length === 1 ? ' is' : 's are'} waiting for approval. Review {groups.pending.length === 1 ? 'it' : 'them'}.
         </button>
       )}
 
@@ -161,7 +197,7 @@ export default function UserManagement() {
                 <th className="px-4 py-3">User</th>
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Company</th>
-                <th className="px-4 py-3">Last sign-in</th>
+                <th className="px-4 py-3">{tab === 'pending' ? 'Registered' : 'Last sign-in'}</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
@@ -186,15 +222,29 @@ export default function UserManagement() {
                       {r === 'client' && u.isSponsor && <span className="ml-1 chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                      {r === 'client' ? clientName(u.clientId) : r === 'pending' && u.requestedCompany ? <span className="text-amber-700 dark:text-amber-300" title="What they typed when signing up">Typed: “{u.requestedCompany}”</span> : '—'}
+                      {r === 'client' ? clientName(u.clientId) : r === 'pending' && u.active !== false ? (
+                        <div className="flex flex-col gap-1">
+                          <select className="input py-1.5 text-sm" value={chosenCompany(u)} onChange={(e) => setCompanyFor((m) => ({ ...m, [u.id]: e.target.value }))} aria-label={`Company for ${u.email}`}>
+                            <option value="">Choose company…</option>
+                            {activeClients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          </select>
+                          {u.requestedCompany && <span className="text-xs text-slate-500" title="What they typed when signing up">They typed: “{u.requestedCompany}”</span>}
+                        </div>
+                      ) : '—'}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never'}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">{tab === 'pending' ? (u.createdAt ? timeAgo(u.createdAt) : '—') : u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never'}</td>
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-1.5">
-                        {canResetFor(u) && u.active !== false && (
+                        {r === 'pending' && u.active !== false && !isSelf && (
+                          <>
+                            <button type="button" disabled={decideBusy === u.id} onClick={() => approve(u)} className="btn btn-success btn-sm"><Icon name="check" className="h-3.5 w-3.5" /> Approve</button>
+                            <button type="button" disabled={decideBusy === u.id} onClick={() => setDeclineTarget(u)} className="btn btn-ghost btn-sm text-red-600">Decline</button>
+                          </>
+                        )}
+                        {r !== 'pending' && canResetFor(u) && u.active !== false && (
                           <button type="button" onClick={() => { setTempPw(''); setResetTarget(u); }} className="btn btn-secondary btn-sm"><Icon name="key" className="h-3.5 w-3.5" /> Reset password</button>
                         )}
-                        {canManage && !isSelf && (
+                        {canManage && !isSelf && r !== 'pending' && (
                           <>
                             <button type="button" onClick={() => setEditTarget({ ...u, role: r === 'pending' ? 'client' : r, clientId: u.clientId || '' })} className="btn btn-secondary btn-sm">
                               {r === 'pending' ? 'Approve' : 'Edit access'}
@@ -293,6 +343,15 @@ export default function UserManagement() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={!!declineTarget}
+        title={declineTarget ? `Decline ${declineTarget.name || declineTarget.email}?` : ''}
+        body="Their account will be blocked and they will not be able to sign in. An admin can reactivate it later from Deactivated."
+        confirmLabel="Decline"
+        onConfirm={decline}
+        onCancel={() => setDeclineTarget(null)}
+      />
 
       <ConfirmDialog
         open={!!toggleTarget}
