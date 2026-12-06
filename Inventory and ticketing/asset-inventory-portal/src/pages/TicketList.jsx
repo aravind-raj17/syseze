@@ -5,7 +5,7 @@ import { useClients } from '../hooks/useClients';
 import { useStaffUsers } from '../hooks/useUsers';
 import { useAuth } from '../auth/AuthContext';
 import { bulkUpdateTickets } from '../lib/tickets';
-import { TICKET_STATUSES, PRIORITY_LEVELS, isOpenStatus, isOverdue, statusLabel, ticketRef } from '../ticketConstants';
+import { TICKET_STATUSES, PRIORITY_LEVELS, isOpenStatus, isOverdue, statusLabel, ticketRef, typeLabel } from '../ticketConstants';
 import TicketStatusBadge from '../components/TicketStatusBadge';
 import TicketPriorityBadge from '../components/TicketPriorityBadge';
 import NewTicketDialog from '../components/NewTicketDialog';
@@ -26,6 +26,7 @@ function loadSavedFilters() {
 }
 
 const VIEWS = [
+  { key: 'triage', label: 'Needs triage', test: (t) => isOpenStatus(t.status) && !t.type },
   { key: 'mine', label: 'My open', test: (t, me) => isOpenStatus(t.status) && (t.assignedTo || '').toLowerCase() === me },
   { key: 'unassigned', label: 'Unassigned', test: (t) => isOpenStatus(t.status) && !t.assignedTo },
   { key: 'open', label: 'All open', test: (t) => isOpenStatus(t.status) },
@@ -274,7 +275,7 @@ export default function TicketList() {
                         {t.rating ? <span className="text-[11px] text-amber-500">{'★'.repeat(t.rating)}</span> : null}
                       </div>
                       <p className="truncate font-medium text-slate-900 dark:text-white">{t.title}</p>
-                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">{t.requesterName || t.requester} · {t.category}</p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">{t.requesterName || t.requester} · {t.category} · <span className={t.type ? '' : 'font-medium text-sky-600 dark:text-sky-400'}>{typeLabel(t.type)}</span></p>
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{clientName(t.clientId)}</td>
                     <td className="px-4 py-3"><TicketStatusBadge status={t.status} resolution={t.resolution} /></td>

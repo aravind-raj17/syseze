@@ -83,7 +83,6 @@ export default function PortalNewTicket() {
   const [description, setDescription] = useState('');
   const [urgency, setUrgency] = useState('Medium');
   const [impact, setImpact] = useState('Low');
-  const [location, setLocation] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [created, setCreated] = useState(null);
@@ -103,15 +102,15 @@ export default function PortalNewTicket() {
         title: `New joiner: ${o.fullName} (${o.jobTitle}) — starts ${o.startDate}`.slice(0, 200),
         description: onboardingText(o),
         category, urgency: daysAway <= 3 ? 'High' : 'Medium', impact: 'Low', location: o.workLocation,
-        clientId, type: 'Request', source: 'Portal', assetId: '', dueDate: o.startDate, assignedTo: '', observers: '',
+        clientId, type: null, source: 'Portal', assetId: '', dueDate: o.startDate, assignedTo: '', observers: '',
         onboarding: o,
       };
     } else {
       if (title.trim().length < 4) return setError('Give your request a short title.');
       if (description.trim().length < 10) return setError('Please describe the problem in a little more detail.');
       values = {
-        title, description, category, urgency, impact, location,
-        clientId, type: category === 'Hardware' || category === 'Software' ? 'Request' : 'Incident',
+        title, description, category, urgency, impact,
+        clientId, type: null,
         source: 'Portal', assetId: '', dueDate: '', assignedTo: '', observers: '',
       };
     }
@@ -236,10 +235,6 @@ export default function PortalNewTicket() {
         <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
           Details
           <textarea rows={5} className="input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What happened? When did it start? Any error messages? What have you tried?" />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-          <span>Where are you? <span className="font-normal text-slate-400">(optional)</span></span>
-          <input className="input" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Office / floor / desk, or ‘working from home’" />
         </label>
       </section>
 

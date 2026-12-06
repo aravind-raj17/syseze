@@ -1,3 +1,4 @@
+import { resolutionLabel, statusLabel, typeLabel } from '../ticketConstants';
 import * as XLSX from 'xlsx';
 import autoTable from 'jspdf-autotable';
 import { toCSV, downloadBlob, sanitizeForSpreadsheet } from './csv';
@@ -85,9 +86,11 @@ const TICKET_REPORT_COLUMNS = [
   { key: 'type', label: 'Type' },
   { key: 'category', label: 'Category' },
   { key: 'status', label: 'Status' },
+  { key: 'resolution', label: 'Resolution' },
   { key: 'priority', label: 'Priority' },
   { key: 'requester', label: 'Requester' },
   { key: 'assignedTo', label: 'Assigned To' },
+  { key: 'triagedBy', label: 'Triaged By' },
   { key: 'opened', label: 'Opened' },
 ];
 
@@ -95,9 +98,11 @@ function ticketReportRows(tickets, clients) {
   return tickets.map((t) => ({
     client: clientName(clients, t.clientId),
     title: t.title,
-    type: t.type,
+    type: typeLabel(t.type),
     category: t.category,
-    status: t.status,
+    status: statusLabel(t.status),
+    resolution: resolutionLabel(t.resolution),
+    triagedBy: t.triagedByName || '',
     priority: t.priority,
     requester: t.requester || '',
     assignedTo: t.assignedTo || '',

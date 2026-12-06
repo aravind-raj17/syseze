@@ -58,7 +58,7 @@ export default function PortalTicket() {
         </button>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="page-title">{ticket.title}</h1>
-          <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} />
+          <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} client />
         </div>
         <p className="page-subtitle">{ticketRef(ticket)} · {ticket.category} · opened {fullDate(ticket.createdAt)}</p>
       </div>
@@ -94,7 +94,7 @@ export default function PortalTicket() {
             />
           ) : (
             <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-              This request is {statusLabel(ticket.status).toLowerCase()}. Still having trouble?{' '}
+              This request is {statusLabel(ticket.status, { client: true }).toLowerCase()}. Still having trouble?{' '}
               <button type="button" onClick={() => setReopenOpen(true)} className="font-medium text-brand-600 hover:underline">Reopen it</button>
             </p>
           )}

@@ -7,7 +7,7 @@ import { useClientAssets } from '../hooks/useClientAssets';
 import { useUsers } from '../hooks/useUsers';
 import { useTicketApprovals } from '../hooks/useApprovals';
 import { useAuth } from '../auth/AuthContext';
-import { addComment, assignTicket, closeTicket, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
+import { addComment, assignTicket, closeTicket, setTicketType, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
 import { syncTicketWithApproval } from '../lib/approvals';
 import { PERMISSIONS } from '../roleConstants';
 import {
@@ -20,6 +20,10 @@ import {
   computePriority,
   isOpenStatus,
   isOverdue,
+  needsTriage,
+  TICKET_TYPE_INFO,
+  typeInfo,
+  typeLabel,
   resolutionOf,
   statusLabel,
   ticketRef,
@@ -31,6 +35,7 @@ import Conversation, { fullDate } from '../components/tickets/Conversation';
 import ReplyBox from '../components/tickets/ReplyBox';
 import ApprovalPanel from '../components/tickets/ApprovalPanel';
 import CloseTicketDialog from '../components/tickets/CloseTicketDialog';
+import TriagePanel, { TypeChip } from '../components/tickets/TriagePanel';
 import StarRating from '../components/ui/StarRating';
 import Avatar from '../components/ui/Avatar';
 import Icon from '../components/ui/Icon';
@@ -54,6 +59,7 @@ export default function TicketDetail() {
   const [showActivity, setShowActivity] = useState(true);
   const [busy, setBusy] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [approvalStart, setApprovalStart] = useState(0);
   const syncing = useRef(false);
 
   const staff = useMemo(() => users.filter((u) => STAFF.includes(u.role) && u.active !== false), [users]);
@@ -101,6 +107,11 @@ export default function TicketDetail() {
     setCloseOpen(false);
     toast(`Ticket closed as ${resolutionOf(values.resolution)?.label}.`);
   };
+  const pickType = (type) => run(async () => {
+    await setTicketType(ticket, type, me);
+    if (typeInfo(type)?.needsApproval && !approvals.some((a) => a.status === 'pending' || a.status === 'approved')) setApprovalStart((n) => n + 1);
+  }, `${ticket.type ? 'Type changed to' : 'Triaged as'} ${typeLabel(type)}.`);
+  const untriaged = needsTriage(ticket);
   const onStatusPick = (value) => (value === '__close' ? setCloseOpen(true) : setStatus(value));
   // Working states a technician can move between; finishing always goes
   // through the Close dialog. "Awaiting approval" is set by the approval flow.
@@ -127,6 +138,7 @@ export default function TicketDetail() {
               <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">{ticketRef(ticket)}</span>
               <TicketStatusBadge status={ticket.status} resolution={ticket.resolution} />
               <TicketPriorityBadge priority={ticket.priority} />
+              <TypeChip type={ticket.type} />
               {overdue && <span className="chip bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300">Overdue</span>}
             </div>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">{ticket.title}</h1>
@@ -141,7 +153,7 @@ export default function TicketDetail() {
                 <Icon name="user" className="h-4 w-4" /> Assign to me
               </button>
             )}
-            {ticket.status === 'New' && (
+            {ticket.status === 'New' && !untriaged && (
               <button type="button" disabled={busy} className="btn btn-primary" onClick={() => setStatus('Processing')}>
                 <Icon name="arrowRight" className="h-4 w-4" /> Start work
               </button>
@@ -166,6 +178,8 @@ export default function TicketDetail() {
       </div>
 
       <div className="card p-5"><StatusStepper ticket={ticket} /></div>
+
+      {untriaged && open && <TriagePanel ticket={ticket} onPick={pickType} busy={busy} />}
 
       {ticket.status === 'Solved' && (
         <p className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
@@ -272,7 +286,8 @@ export default function TicketDetail() {
             ticket={ticket}
             approvals={approvals}
             client={client}
-            highlight={APPROVAL_HINT_CATEGORIES.includes(ticket.category)}
+            highlight={typeInfo(ticket.type)?.needsApproval || (untriaged && APPROVAL_HINT_CATEGORIES.includes(ticket.category))}
+            startToken={approvalStart}
           />
 
           {ticket.rating ? (
@@ -286,7 +301,13 @@ export default function TicketDetail() {
           <div className="card flex flex-col gap-3 p-5">
             <p className="text-sm font-semibold text-slate-900 dark:text-white">Details</p>
             <div className="grid grid-cols-2 gap-3">
-              <SidebarField label="Type"><p className="text-sm text-slate-700 dark:text-slate-200">{ticket.type}</p></SidebarField>
+              <SidebarField label="Type">
+                <select className="input" value={ticket.type || ''} disabled={busy} onChange={(e) => e.target.value && pickType(e.target.value)}>
+                  {!ticket.type && <option value="" disabled>Needs triage</option>}
+                  {TICKET_TYPE_INFO.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+                  {ticket.type && !typeInfo(ticket.type) && <option value={ticket.type}>{typeLabel(ticket.type)}</option>}
+                </select>
+              </SidebarField>
               <SidebarField label="Category">
                 <select className="input" value={ticket.category} onChange={(e) => patch({ category: e.target.value })}>
                   {TICKET_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -333,7 +354,7 @@ export default function TicketDetail() {
         </aside>
       </div>
 
-      {closeOpen && <CloseTicketDialog open ticket={ticket} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
+      {closeOpen && <CloseTicketDialog open ticket={ticket} approvalMissing={typeInfo(ticket.type)?.needsApproval && !approvals.some((a) => a.status === 'approved')} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
     </div>
   );
 }

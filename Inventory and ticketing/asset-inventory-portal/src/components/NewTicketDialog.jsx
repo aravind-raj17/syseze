@@ -8,7 +8,7 @@ import { createTicket } from '../lib/tickets';
 import { resolveAutoAssignee } from '../lib/settings';
 import { PERMISSIONS } from '../roleConstants';
 import {
-  TICKET_TYPES,
+  TICKET_TYPE_INFO,
   TICKET_CATEGORIES,
   REQUEST_SOURCES,
   URGENCY_LEVELS,
@@ -117,7 +117,8 @@ export default function NewTicketDialog({ open, defaultClientId, onClose, onCrea
           <div className="grid grid-cols-2 gap-3">
             <Field label="Type">
               <select className="input" value={values.type} onChange={set('type')}>
-                {TICKET_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                <option value="">Triage later</option>
+                {TICKET_TYPE_INFO.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
               </select>
             </Field>
             <Field label="Category">

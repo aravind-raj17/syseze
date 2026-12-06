@@ -1,11 +1,24 @@
-export const TICKET_TYPES = ['Incident', 'Request'];
+// Ticket type is decided by the technician during triage, never by the
+// requester. Client tickets arrive with type null ("needs triage").
+// Standard requests need a business sponsor's approval before work starts.
+export const TICKET_TYPE_INFO = [
+  { key: 'Incident', label: 'Incident', icon: 'alert', hint: 'Something is broken or not working as it should.', tone: 'red' },
+  { key: 'Problem', label: 'Problem', icon: 'search', hint: 'The root cause behind repeated or widespread incidents.', tone: 'amber' },
+  { key: 'Standard', label: 'Standard request', icon: 'shield', hint: 'A request that needs the business sponsor’s approval first.', tone: 'fuchsia', needsApproval: true },
+  { key: 'Pre-approved', label: 'Pre-approved request', icon: 'check', hint: 'Routine request that is already allowed — no approval needed.', tone: 'emerald' },
+];
+export const TICKET_TYPES = TICKET_TYPE_INFO.map((t) => t.key);
+export const typeInfo = (key) => TICKET_TYPE_INFO.find((t) => t.key === key) || null;
+// 'Request' is the pre-triage legacy value.
+export const typeLabel = (key) => typeInfo(key)?.label || (key === 'Request' ? 'Request (legacy)' : key || 'Needs triage');
+export const needsTriage = (ticket) => !ticket.type;
 
 // Stored values stay backwards compatible with existing tickets and the PHP
 // monthly report; STATUS_LABELS gives them friendlier names in the UI.
 export const TICKET_STATUSES = ['New', 'Processing', 'Awaiting Approval', 'Pending', 'Solved', 'Closed'];
 
 export const STATUS_LABELS = {
-  New: 'New',
+  New: 'Triage',
   Processing: 'In progress',
   'Awaiting Approval': 'Awaiting approval',
   Pending: 'Waiting on user',
@@ -13,7 +26,9 @@ export const STATUS_LABELS = {
   Closed: 'Closed',
 };
 
-export const statusLabel = (s) => STATUS_LABELS[s] || s;
+// Requesters see plainer wording than technicians for a couple of states.
+const CLIENT_STATUS_LABELS = { New: 'Received' };
+export const statusLabel = (s, { client = false } = {}) => (client && CLIENT_STATUS_LABELS[s]) || STATUS_LABELS[s] || s;
 
 export const OPEN_STATUSES = ['New', 'Processing', 'Awaiting Approval', 'Pending'];
 export const DONE_STATUSES = ['Solved', 'Closed'];
@@ -131,7 +146,7 @@ export const EMPTY_TICKET_FORM = {
   title: '',
   clientId: '',
   assetId: '',
-  type: TICKET_TYPES[0],
+  type: '',
   category: TICKET_CATEGORIES[0],
   description: '',
   urgency: 'Medium',

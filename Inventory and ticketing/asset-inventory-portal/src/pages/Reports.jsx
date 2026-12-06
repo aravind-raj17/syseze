@@ -23,6 +23,7 @@ import HorizontalBarChart from '../components/HorizontalBarChart';
 import { TicketIcon } from '../components/icons';
 import MonthlyTicketReport from '../components/MonthlyTicketReport';
 import { SHOW_INVENTORY, SHOW_TICKETS } from '../lib/sites';
+import TicketTypeReport from '../components/TicketTypeReport';
 
 function ReportCard({ title, description, count, children }) {
   return (
@@ -97,6 +98,8 @@ export default function Reports() {
             <StatTile label="Open tickets" value={ticketCounts.open} icon={TicketIcon} color="red" />
             <StatTile label="Closed tickets" value={ticketCounts.closed} icon={TicketIcon} color="green" />
           </div>}
+
+          {SHOW_TICKETS && <TicketTypeReport tickets={tickets} />}
 
           {SHOW_INVENTORY && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <MatrixTable title="Assets by status, per client" rows={assetMatrix} columns={STATUSES} />

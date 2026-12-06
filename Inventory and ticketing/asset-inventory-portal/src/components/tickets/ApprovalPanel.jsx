@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
 import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
@@ -82,7 +82,9 @@ function SponsorPicker({ candidates, name, email, onPick, onName, onEmail }) {
   );
 }
 
-export default function ApprovalPanel({ ticket, approvals, client, highlight }) {
+// `startToken`: bump it to open the request form (e.g. right after a ticket
+// is triaged as a Standard request).
+export default function ApprovalPanel({ ticket, approvals, client, highlight, startToken = 0 }) {
   const { me } = useAuth();
   const toast = useToast();
   const { users } = useUsers();
@@ -122,6 +124,14 @@ export default function ApprovalPanel({ ticket, approvals, client, highlight }) 
     setError('');
     setOpen(true);
   };
+
+  const lastToken = useRef(startToken);
+  useEffect(() => {
+    if (startToken && startToken !== lastToken.current) {
+      lastToken.current = startToken;
+      startRequest();
+    }
+  });
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 

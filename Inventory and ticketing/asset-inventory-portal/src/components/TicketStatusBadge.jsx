@@ -11,13 +11,13 @@ const STYLES = {
 const TONE_DOT = { good: 'bg-emerald-500', bad: 'bg-red-500', neutral: 'bg-slate-400' };
 
 // Closed tickets show how they were closed: "Closed · Duplicate".
-export default function TicketStatusBadge({ status, resolution }) {
+export default function TicketStatusBadge({ status, resolution, client = false }) {
   const [cls, dot] = STYLES[status] || STYLES.New;
   const res = status === 'Closed' ? resolutionOf(resolution) : null;
   return (
     <span className={`chip ring-1 ring-inset ${cls}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${res ? TONE_DOT[res.tone] : dot}`} />
-      {statusLabel(status)}{res ? ` · ${res.label}` : ''}
+      {statusLabel(status, { client })}{res ? ` · ${res.label}` : ''}
     </span>
   );
 }

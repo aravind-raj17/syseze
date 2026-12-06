@@ -99,7 +99,7 @@ export default function PortalHome() {
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="truncate font-medium text-slate-900 dark:text-white">{t.title}</span>
-                      <TicketStatusBadge status={t.status} resolution={t.resolution} />
+                      <TicketStatusBadge status={t.status} resolution={t.resolution} client />
                     </span>
                     <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
                       {ticketRef(t)} · {t.category} · updated {timeAgo(t.updatedAt || t.createdAt)}

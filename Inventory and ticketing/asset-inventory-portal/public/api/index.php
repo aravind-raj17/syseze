@@ -531,7 +531,7 @@ switch ($action) {
                     $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] We have received your request", Mail::render([
                         'heading' => 'We have received your request',
                         'intro' => "Hi {$requesterName},\nThanks for getting in touch. Your request has been logged" . (!empty($t['assignedToName']) ? " and assigned to {$t['assignedToName']}" : '') . '. We will keep you updated by email.',
-                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Status' => 'New'],
+                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Status' => 'Received'],
                         'button' => ['label' => 'Track your request', 'url' => $clientUrl],
                     ])) ? 1 : 0;
                 }

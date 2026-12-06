@@ -12,7 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { computePriority, resolutionLabel, statusLabel } from '../ticketConstants';
+import { computePriority, resolutionLabel, statusLabel, typeLabel } from '../ticketConstants';
 import { notify } from './api';
 import { getTicketSettings, resolveAutoAssignee } from './settings';
 
@@ -76,10 +76,12 @@ export async function createTicket(values, actor, { requester, client } = {}) {
     title: values.title.trim(),
     clientId: values.clientId,
     assetId: values.assetId || null,
-    type: values.type,
+    type: values.type || null,
     category: values.category,
     description: values.description.trim(),
-    status: 'New',
+    // A technician who logs a ticket and picks its type has triaged it.
+    status: values.type ? 'Processing' : 'New',
+    ...(values.type ? { triagedAt: serverTimestamp(), triagedBy: actor.email, triagedByName: actor.name || actor.email } : {}),
     urgency: values.urgency,
     impact: values.impact,
     priority,
@@ -202,13 +204,43 @@ export async function updateTicketStatus(ticket, newStatus, changedBy, { note } 
   }
 }
 
+// Triage: the technician decides what kind of ticket this is. Moving out of
+// triage also starts work (New -> Processing). Changing the type later is
+// allowed and recorded the same way.
+export async function setTicketType(ticket, type, actor) {
+  const patch = { type, updatedAt: serverTimestamp() };
+  const first = !ticket.type;
+  if (first) {
+    patch.triagedAt = serverTimestamp();
+    patch.triagedBy = actor.email;
+    patch.triagedByName = actor.name || actor.email;
+  }
+  if (ticket.status === 'New') patch.status = 'Processing';
+  if (!ticket.assignedTo) {
+    patch.assignedTo = actor.email;
+    patch.assignedToName = actor.name || actor.email;
+  }
+  await updateDoc(doc(db, 'tickets', ticket.id), patch);
+  await addComment(ticket.id, {
+    type: 'system',
+    content: first
+      ? `Triaged as ${typeLabel(type)} by ${actor.name || actor.email}.`
+      : `Type changed from ${typeLabel(ticket.type)} to ${typeLabel(type)} by ${actor.name || actor.email}.`,
+    authorEmail: actor.email,
+    visibility: 'internal',
+    requesterUid: ticket.requesterUid || null,
+  }, { touch: false });
+  if (!ticket.assignedTo) notify('ticket_assigned', { ticketId: ticket.id });
+}
+
 // The technician's single way to finish a ticket: pick a resolution and
 // explain it. The note is posted to the conversation (emailed with the
 // closure notice, not as a separate reply) and the ticket goes to Closed.
-export async function closeTicket(ticket, { resolution, note }, actor) {
+export async function closeTicket(ticket, { resolution, note, type }, actor) {
   const label = resolutionLabel(resolution);
   const now = serverTimestamp();
   await updateDoc(doc(db, 'tickets', ticket.id), {
+    ...(!ticket.type && type ? { type, triagedAt: now, triagedBy: actor.email, triagedByName: actor.name || actor.email } : {}),
     status: 'Closed',
     resolution,
     resolutionNote: note.trim().slice(0, 5000),
