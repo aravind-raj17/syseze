@@ -1,6 +1,7 @@
 name: Deploy Asset Inventory Portal
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
