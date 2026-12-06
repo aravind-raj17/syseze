@@ -186,7 +186,7 @@ export default function InventoryDashboard() {
 
   return (
     <div className="page">
-      <section className="hero-surface relative overflow-hidden rounded-3xl px-6 py-7 text-white shadow-xl sm:px-8">
+      <section className="hero-surface relative rounded-3xl px-6 py-7 text-white shadow-xl sm:px-8">
         <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-sm text-white/70">{greeting()},</p>

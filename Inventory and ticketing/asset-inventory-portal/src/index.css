@@ -115,6 +115,7 @@ body {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit; /* keeps the grid inside the rounded corners without clipping menus */
   background-image:
     linear-gradient(rgba(148, 163, 255, 0.09) 1px, transparent 1px),
     linear-gradient(90deg, rgba(148, 163, 255, 0.09) 1px, transparent 1px);

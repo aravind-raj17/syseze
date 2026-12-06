@@ -17,7 +17,7 @@ export default function CompanyHeader({ client, clientId, active, children }) {
   const initials = (client?.code || client?.name || '?').slice(0, 2).toUpperCase();
 
   return (
-    <section className="hero-surface relative overflow-hidden rounded-3xl px-6 pt-6 text-white shadow-xl sm:px-8">
+    <section className="hero-surface relative rounded-3xl px-6 pt-6 text-white shadow-xl sm:px-8">
       <div className="relative z-10 flex flex-col gap-5">
         <div className="flex flex-wrap items-start gap-4">
           {!isManager && (
