@@ -14,7 +14,6 @@ import {
   APPROVAL_HINT_CATEGORIES,
   IMPACT_LEVELS,
   REQUEST_SOURCES,
-  OPEN_STATUSES,
   TICKET_CATEGORIES,
   URGENCY_LEVELS,
   computePriority,
@@ -35,6 +34,7 @@ import Conversation, { fullDate } from '../components/tickets/Conversation';
 import ReplyBox from '../components/tickets/ReplyBox';
 import ApprovalPanel from '../components/tickets/ApprovalPanel';
 import CloseTicketDialog from '../components/tickets/CloseTicketDialog';
+import StatusMenu from '../components/tickets/StatusMenu';
 import TriagePanel, { TypeChip } from '../components/tickets/TriagePanel';
 import StarRating from '../components/ui/StarRating';
 import Avatar from '../components/ui/Avatar';
@@ -112,10 +112,6 @@ export default function TicketDetail() {
     if (typeInfo(type)?.needsApproval && !approvals.some((a) => a.status === 'pending' || a.status === 'approved')) setApprovalStart((n) => n + 1);
   }, `${untriaged ? 'Triaged as' : 'Type changed to'} ${typeLabel(type)}.`);
   const untriaged = needsTriage(ticket);
-  const onStatusPick = (value) => (value === '__close' ? setCloseOpen(true) : setStatus(value));
-  // Working states a technician can move between; finishing always goes
-  // through the Close dialog. "Awaiting approval" is set by the approval flow.
-  const statusOptions = OPEN_STATUSES.filter((s) => (s !== 'Awaiting Approval' || ticket.status === s) && (open || s !== 'New'));
   const resolution = resolutionOf(ticket.resolution);
   const assignTo = (email) => {
     const person = staff.find((s) => s.email === email);
@@ -153,26 +149,7 @@ export default function TicketDetail() {
                 <Icon name="user" className="h-4 w-4" /> Assign to me
               </button>
             )}
-            {ticket.status === 'New' && !untriaged && (
-              <button type="button" disabled={busy} className="btn btn-primary" onClick={() => setStatus('Processing')}>
-                <Icon name="arrowRight" className="h-4 w-4" /> Start work
-              </button>
-            )}
-            {open && ticket.status !== 'Pending' && ticket.status !== 'New' && (
-              <button type="button" disabled={busy} className="btn btn-secondary" onClick={() => setStatus('Pending')}>
-                <Icon name="clock" className="h-4 w-4" /> Waiting on user
-              </button>
-            )}
-            {(open || ticket.status === 'Solved') && (
-              <button type="button" disabled={busy} className="btn btn-success" onClick={() => setCloseOpen(true)}>
-                <Icon name="check" className="h-4 w-4" /> Close ticket
-              </button>
-            )}
-            {!open && (
-              <button type="button" disabled={busy} className="btn btn-secondary" onClick={() => setStatus('Processing')}>
-                <Icon name="refresh" className="h-4 w-4" /> Reopen
-              </button>
-            )}
+            <StatusMenu ticket={ticket} busy={busy} onStatus={setStatus} onClose={(r) => setCloseOpen(r)} />
           </div>
         </div>
       </div>
@@ -181,12 +158,6 @@ export default function TicketDetail() {
 
       {untriaged && open && <TriagePanel ticket={ticket} onPick={pickType} busy={busy} />}
 
-      {ticket.status === 'Solved' && (
-        <p className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
-          <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
-          This ticket was resolved under the old two-step process. Use Close ticket to finish it with a resolution.
-        </p>
-      )}
       {ticket.status === 'Closed' && resolution && (
         <div className={`flex items-start gap-3 rounded-xl px-4 py-3 text-sm ${resolution.tone === 'good' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-100' : resolution.tone === 'bad' ? 'bg-red-50 text-red-900 dark:bg-red-500/10 dark:text-red-100' : 'bg-slate-100 text-slate-800 dark:bg-slate-800/70 dark:text-slate-100'}`}>
           <Icon name={resolution.tone === 'good' ? 'check' : 'lock'} className="mt-0.5 h-4 w-4 shrink-0" />
@@ -273,13 +244,6 @@ export default function TicketDetail() {
                 {ticket.assignedTo && !staff.some((s) => s.email === ticket.assignedTo) && <option value={ticket.assignedTo}>{ticket.assignedToName || ticket.assignedTo}</option>}
               </select>
             </SidebarField>
-            <SidebarField label="Status">
-              <select className="input" value={ticket.status} disabled={busy} onChange={(e) => onStatusPick(e.target.value)}>
-                {!open && <option value={ticket.status} disabled>{statusLabel(ticket.status)}{resolution ? ` · ${resolution.label}` : ''}</option>}
-                {statusOptions.map((s) => <option key={s} value={s}>{!open ? `Reopen as ${statusLabel(s).toLowerCase()}` : statusLabel(s)}</option>)}
-                {(open || ticket.status === 'Solved') && <option value="__close">Close ticket…</option>}
-              </select>
-            </SidebarField>
           </div>
 
           <ApprovalPanel
@@ -354,7 +318,7 @@ export default function TicketDetail() {
         </aside>
       </div>
 
-      {closeOpen && <CloseTicketDialog open ticket={ticket} approvalMissing={typeInfo(ticket.type)?.needsApproval && !approvals.some((a) => a.status === 'approved')} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
+      {closeOpen && <CloseTicketDialog open ticket={ticket} initialResolution={typeof closeOpen === 'string' ? closeOpen : undefined} approvalMissing={typeInfo(ticket.type)?.needsApproval && !approvals.some((a) => a.status === 'approved')} onClose={() => setCloseOpen(false)} onConfirm={doClose} />}
     </div>
   );
 }

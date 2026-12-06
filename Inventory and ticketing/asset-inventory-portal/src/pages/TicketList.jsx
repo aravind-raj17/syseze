@@ -5,7 +5,7 @@ import { useClients } from '../hooks/useClients';
 import { useStaffUsers } from '../hooks/useUsers';
 import { useAuth } from '../auth/AuthContext';
 import { bulkUpdateTickets } from '../lib/tickets';
-import { TICKET_STATUSES, PRIORITY_LEVELS, isOpenStatus, isOverdue, needsTriage, statusLabel, ticketRef, typeLabel } from '../ticketConstants';
+import { FILTER_STATUSES, WORKING_STATUSES, PRIORITY_LEVELS, isOpenStatus, isOverdue, needsTriage, statusLabel, ticketRef, typeLabel } from '../ticketConstants';
 import TicketStatusBadge from '../components/TicketStatusBadge';
 import TicketPriorityBadge from '../components/TicketPriorityBadge';
 import NewTicketDialog from '../components/NewTicketDialog';
@@ -45,7 +45,9 @@ export default function TicketList() {
   const { staff } = useStaffUsers();
   const meEmail = me.email.toLowerCase();
 
-  const view = params.get('view') || 'mine';
+  // Like a Jira queue: land on "Needs triage" while anything is waiting there.
+  const triageCount = tickets.filter((t) => isOpenStatus(t.status) && needsTriage(t)).length;
+  const view = params.get('view') || (triageCount > 0 ? 'triage' : 'mine');
   const setView = (v) => setParams((p) => { p.set('view', v); return p; }, { replace: true });
 
   const [search, setSearch] = useState('');
@@ -71,7 +73,7 @@ export default function TicketList() {
         const hay = [t.title, ticketRef(t), t.requester, t.requesterName, clientName(t.clientId), t.assignedToName].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (statusFilter !== 'All' && t.status !== statusFilter) return false;
+      if (statusFilter !== 'All' && t.status !== statusFilter && !(statusFilter === 'Closed' && t.status === 'Solved')) return false;
       if (priorityFilter !== 'All' && t.priority !== priorityFilter) return false;
       if (clientFilter !== 'All' && t.clientId !== clientFilter) return false;
       if (assigneeFilter !== 'All' && (t.assignedTo || '') !== assigneeFilter) return false;
@@ -196,7 +198,7 @@ export default function TicketList() {
           </select>
           <select className="input w-auto min-w-[140px]" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status">
             <option value="All">Any status</option>
-            {TICKET_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+            {FILTER_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
           </select>
           <select className="input w-auto min-w-[130px]" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} aria-label="Priority">
             <option value="All">Any priority</option>
@@ -224,8 +226,8 @@ export default function TicketList() {
         <div className="animate-fade-up sticky top-2 z-10 flex flex-wrap items-center gap-3 rounded-xl bg-ink-900 px-4 py-2.5 text-white shadow-lg">
           <span className="text-sm font-medium">{selected.size} selected</span>
           <select className="input w-auto min-w-[160px] py-1.5" defaultValue="" disabled={busy} onChange={(e) => { handleBulkStatus(e.target.value); e.target.value = ''; }}>
-            <option value="" disabled>Change status…</option>
-            {TICKET_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+            <option value="" disabled>Move to…</option>
+            {WORKING_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
           </select>
           <select className="input w-auto min-w-[160px] py-1.5" defaultValue="" disabled={busy} onChange={(e) => { if (e.target.value !== '') handleBulkAssign(e.target.value === '__none' ? '' : e.target.value); e.target.value = ''; }}>
             <option value="" disabled>Assign to…</option>

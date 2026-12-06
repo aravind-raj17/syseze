@@ -4,8 +4,8 @@ import { RESOLUTIONS, TICKET_TYPE_INFO, needsTriage, resolutionOf } from '../../
 
 // The single way a technician finishes a ticket: choose how it ended and
 // write a short note for the requester. Replaces separate Resolve / Close.
-export default function CloseTicketDialog({ open, ticket, onClose, onConfirm, approvalMissing }) {
-  const [resolution, setResolution] = useState(ticket?.approvalStatus === 'rejected' ? 'rejected' : 'completed');
+export default function CloseTicketDialog({ open, ticket, onClose, onConfirm, approvalMissing, initialResolution }) {
+  const [resolution, setResolution] = useState(initialResolution === 'cancelled' && ticket?.approvalStatus === 'rejected' ? 'rejected' : initialResolution || (ticket?.approvalStatus === 'rejected' ? 'rejected' : 'completed'));
   const [note, setNote] = useState('');
   const [type, setType] = useState('');
   const untriaged = !!ticket && needsTriage(ticket);
@@ -35,13 +35,13 @@ export default function CloseTicketDialog({ open, ticket, onClose, onConfirm, ap
     <Modal
       open={open}
       size="sm"
-      title="Close ticket"
+      title={res?.feedback ? 'Resolve ticket' : 'Close ticket'}
       subtitle={ticket?.title}
       onClose={busy ? undefined : onClose}
       footer={
         <>
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? 'Closing…' : 'Close ticket'}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>{busy ? 'Saving…' : res?.feedback ? 'Resolve' : 'Close ticket'}</button>
         </>
       }
     >

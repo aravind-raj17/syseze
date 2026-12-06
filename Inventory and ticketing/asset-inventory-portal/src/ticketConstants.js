@@ -25,7 +25,7 @@ export const STATUS_LABELS = {
   Processing: 'In progress',
   'Awaiting Approval': 'Awaiting approval',
   Pending: 'Waiting on user',
-  Solved: 'Resolved',
+  Solved: 'Closed', // legacy two-step value; shown as Closed
   Closed: 'Closed',
 };
 
@@ -35,6 +35,10 @@ export const statusLabel = (s, { client = false } = {}) => (client && CLIENT_STA
 
 export const OPEN_STATUSES = ['New', 'Processing', 'Awaiting Approval', 'Pending'];
 export const DONE_STATUSES = ['Solved', 'Closed'];
+// What technicians filter by and move tickets between (closing is done via
+// the Resolve / Cancel dialog, never by picking a status).
+export const FILTER_STATUSES = ['New', 'Processing', 'Awaiting Approval', 'Pending', 'Closed'];
+export const WORKING_STATUSES = ['Processing', 'Pending'];
 export const isOpenStatus = (s) => !DONE_STATUSES.includes(s);
 
 // How a ticket was closed. A technician picks one in the "Close ticket"
