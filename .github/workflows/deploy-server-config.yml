@@ -1,0 +1,73 @@
+name: Deploy Server Config & Firestore Rules
+
+# Puts the private server config in place and publishes the Firestore rules,
+# using GitHub secrets so nothing secret is ever committed:
+#
+#   PORTAL_ENV                 full text of the .env file (SMTP etc.)
+#   FIREBASE_SERVICE_ACCOUNT   full JSON of the Firebase service-account key
+#
+# Both files go to public_html/monthly-report-automation/, which denies all
+# web access (.htaccess). The portal API and the monthly cron read them there.
+# Each part is skipped if its secret is not set.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Inventory and ticketing/asset-inventory-portal/firestore.rules'
+      - '.github/workflows/deploy-server-config.yml'
+
+jobs:
+  server-config:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write config files from secrets
+        id: files
+        env:
+          PORTAL_ENV: ${{ secrets.PORTAL_ENV }}
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          mkdir -p cfg
+          n=0
+          if [ -n "$PORTAL_ENV" ]; then printf '%s\n' "$PORTAL_ENV" > cfg/.env; n=$((n+1)); echo "- .env" >> $GITHUB_STEP_SUMMARY; fi
+          if [ -n "$SA_JSON" ]; then
+            printf '%s' "$SA_JSON" > cfg/service-account.json
+            python3 -c "import json;d=json.load(open('cfg/service-account.json'));assert d['private_key'] and d['client_email']" \
+              || { echo "::error::FIREBASE_SERVICE_ACCOUNT is not a valid service-account JSON"; exit 1; }
+            n=$((n+1)); echo "- service-account.json" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "count=$n" >> $GITHUB_OUTPUT
+          [ "$n" -gt 0 ] || echo "::notice::No PORTAL_ENV / FIREBASE_SERVICE_ACCOUNT secret set; nothing to upload."
+
+      - name: Upload to monthly-report-automation
+        if: steps.files.outputs.count != '0'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASS }}
+          protocol: ftps
+          port: 21
+          local-dir: ./cfg/
+          server-dir: /monthly-report-automation/
+          # Separate sync state so this never touches the code deploy's files.
+          state-name: .ftp-config-sync-state.json
+          exclude: |
+            **/.git*/**
+
+  firestore-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish firestore.rules
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        working-directory: ./Inventory and ticketing/asset-inventory-portal
+        run: |
+          if [ -z "$SA_JSON" ]; then echo "::notice::FIREBASE_SERVICE_ACCOUNT not set; publish firestore.rules manually."; exit 0; fi
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@latest deploy --only firestore:rules --project asset-inventory-portal --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
