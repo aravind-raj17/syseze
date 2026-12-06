@@ -93,6 +93,15 @@ export default function UserFormDialog({ open, saving, clients, onSave, onClose 
             </select>
           </Field>
         )}
+        {values.role === 'client' && (
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!values.isSponsor} onChange={(e) => setValues((v) => ({ ...v, isSponsor: e.target.checked }))} />
+              <span>
+                <span className="block font-medium text-slate-900 dark:text-white">Business sponsor</span>
+                <span className="block text-xs text-slate-500">Can approve requests for their company (purchases, software, onboarding). Suggested first when a technician asks for approval.</span>
+              </span>
+            </label>
+        )}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
       </div>
     </Modal>

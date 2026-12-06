@@ -35,7 +35,7 @@ final class Mail
             : '';
         $btn = '';
         if (!empty($c['button'])) {
-            $btn .= '<a href="' . $e($c['button']['url']) . '" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;margin:6px 8px 6px 0">' . $e($c['button']['label']) . '</a>';
+            $btn .= '<a href="' . $e($c['button']['url']) . '" style="display:inline-block;background:' . ($c['buttonColor'] ?? '#4f46e5') . ';color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;margin:6px 8px 6px 0">' . $e($c['button']['label']) . '</a>';
         }
         if (!empty($c['secondary'])) {
             $btn .= '<a href="' . $e($c['secondary']['url']) . '" style="display:inline-block;background:#ffffff;color:#b91c1c;border:1px solid #fecaca;text-decoration:none;font-weight:600;font-size:14px;padding:11px 22px;border-radius:10px;margin:6px 0">' . $e($c['secondary']['label']) . '</a>';

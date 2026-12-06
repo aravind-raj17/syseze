@@ -86,7 +86,7 @@ export default function UserManagement() {
 
   const handleSaveAccess = async () => {
     if (editTarget.role === 'client' && !editTarget.clientId) return toast('Choose a company for a client user.', 'error');
-    await updateUserAccess(editTarget.id, { role: editTarget.role, clientId: editTarget.clientId, name: editTarget.name }, me.email);
+    await updateUserAccess(editTarget.id, { role: editTarget.role, clientId: editTarget.clientId, name: editTarget.name, isSponsor: editTarget.isSponsor }, me.email);
     toast(`Updated access for ${editTarget.email}.`);
     setEditTarget(null);
   };
@@ -183,6 +183,7 @@ export default function UserManagement() {
                     <td className="px-4 py-3">
                       <span className={`chip ring-1 ring-inset ${ROLE_CHIP[r]}`}>{roleDef(r).short}</span>
                       {u.mustChangePassword && <span className="ml-1 chip bg-slate-100 text-[10px] text-slate-500 dark:bg-slate-800">temp password</span>}
+                      {r === 'client' && u.isSponsor && <span className="ml-1 chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                       {r === 'client' ? clientName(u.clientId) : r === 'pending' && u.requestedCompany ? <span className="text-amber-700 dark:text-amber-300" title="What they typed when signing up">Typed: “{u.requestedCompany}”</span> : '—'}
@@ -243,6 +244,15 @@ export default function UserManagement() {
                   {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </label>
+            )}
+            {editTarget.role === 'client' && (
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!editTarget.isSponsor} onChange={(e) => setEditTarget((t) => ({ ...t, isSponsor: e.target.checked }))} />
+              <span>
+                <span className="block font-medium text-slate-900 dark:text-white">Business sponsor</span>
+                <span className="block text-xs text-slate-500">Can approve requests for their company (purchases, software, onboarding). Suggested first when a technician asks for approval.</span>
+              </span>
+            </label>
             )}
           </div>
         )}

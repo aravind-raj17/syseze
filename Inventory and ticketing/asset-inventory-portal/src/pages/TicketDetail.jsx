@@ -6,7 +6,6 @@ import { useClients } from '../hooks/useClients';
 import { useClientAssets } from '../hooks/useClientAssets';
 import { useUsers } from '../hooks/useUsers';
 import { useTicketApprovals } from '../hooks/useApprovals';
-import { useTicketSettings } from '../hooks/useTicketSettings';
 import { useAuth } from '../auth/AuthContext';
 import { addComment, assignTicket, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
 import { syncTicketWithApproval } from '../lib/approvals';
@@ -47,7 +46,6 @@ export default function TicketDetail() {
   const { comments } = useTicketComments(ticketId);
   const { clients } = useClients();
   const { users } = useUsers();
-  const { settings } = useTicketSettings();
   const approvals = useTicketApprovals(ticketId);
   const { assets } = useClientAssets(can(PERMISSIONS.INVENTORY) ? ticket?.clientId : null);
   const [tab, setTab] = useState('conversation');
@@ -252,7 +250,6 @@ export default function TicketDetail() {
             ticket={ticket}
             approvals={approvals}
             client={client}
-            settings={settings}
             highlight={APPROVAL_HINT_CATEGORIES.includes(ticket.category)}
           />
 

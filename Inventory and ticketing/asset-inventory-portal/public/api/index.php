@@ -51,6 +51,18 @@ function ticketRef(string $id): string
     return 'TKT-' . strtoupper(substr($id, 0, 6));
 }
 
+/** Cost line for an approval: free text, or amount + currency on older requests. */
+function approvalCost(array $a): string
+{
+    if (trim((string) ($a['costText'] ?? '')) !== '') {
+        return trim((string) $a['costText']);
+    }
+    if ((float) ($a['amount'] ?? 0) > 0) {
+        return trim(($a['currency'] ?? '') . ' ' . number_format((float) $a['amount'], 2));
+    }
+    return '';
+}
+
 function isStaffUser(?array $u): bool
 {
     return $u !== null && in_array($u['role'] ?? '', STAFF_ROLES, true) && ($u['active'] ?? true) !== false;
@@ -213,8 +225,9 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
             'heading' => $approved ? 'Approval granted ✅' : 'Approval rejected',
             'intro' => (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver')) . ($approved ? ' approved ' : ' rejected ') . 'the request below.',
             'rows' => [
+                'Request type' => (string) ($a['requestType'] ?? ''),
                 'Item' => (string) $a['item'],
-                'Cost' => ($a['currency'] ?? '') . ' ' . number_format((float) ($a['amount'] ?? 0), 2),
+                'Cost' => approvalCost($a) ?: 'No cost',
                 'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
                 'Company' => (string) ($a['clientName'] ?? ''),
             ],
@@ -540,22 +553,38 @@ switch ($action) {
         if (!Config::mailConfigured()) {
             fail('Email is not configured on the server.', 503);
         }
+        // Separation of duties: the person who raised the ticket (or the
+        // technician asking) can never be the one who approves it.
+        $approverEmail = strtolower(trim((string) ($a['approverEmail'] ?? '')));
+        $tk = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
+        if ($approverEmail === strtolower((string) ($tk['requester'] ?? '')) || $approverEmail === strtolower((string) ($a['requestedBy'] ?? ''))) {
+            fail('The approver must be someone other than the person who raised the request.', 422);
+        }
         $url = $portal . '/approve/' . $id;
+        $cost = approvalCost($a);
+        $type = (string) (($a['requestType'] ?? '') ?: 'Approval');
+        $forWho = trim((string) ($a['requesterName'] ?? '') . (!empty($a['clientName']) ? ", {$a['clientName']}" : ''), ', ');
         $html = Mail::render([
-            'heading' => 'Your approval is needed',
-            'intro' => 'Hi ' . (($a['approverName'] ?? '') ?: 'there') . ",\n" . ($a['requestedByName'] ?? 'Our technician') . ' needs your approval before going ahead with the following' . (!empty($a['clientName']) ? " for {$a['clientName']}" : '') . '.',
+            'heading' => "Approval needed: {$a['item']}",
+            'intro' => 'Hi ' . (($a['approverName'] ?? '') ?: 'there') . ",\n" . ($a['requestedByName'] ?? 'Our IT technician') . ' is asking for your approval' . ($forWho ? " on behalf of {$forWho}" : '') . '. Everything you need is below — just press Approve or Reject.',
             'rows' => array_filter([
-                'Item' => (string) $a['item'],
-                'Estimated cost' => ($a['currency'] ?? '') . ' ' . number_format((float) ($a['amount'] ?? 0), 2),
-                'For' => (string) ($a['requesterName'] ?? ''),
+                'Request type' => $type,
+                'What' => (string) $a['item'],
+                'Cost' => $cost ?: 'No cost involved',
+                'Requested for' => $forWho,
                 'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
+                'IT technician' => (string) ($a['requestedByName'] ?? ''),
             ]),
-            'quote' => (string) ($a['notes'] ?? ''),
-            'button' => ['label' => 'Review & approve', 'url' => $url],
-            'secondary' => ['label' => 'Reject', 'url' => $url],
-            'footer' => 'This link is personal to you and expires in 14 days. No login is needed.',
+            'quote' => trim((string) ($a['notes'] ?? '')) !== ''
+                ? (string) $a['notes']
+                : mb_strimwidth((string) ($a['ticketDescription'] ?? ''), 0, 1200, '…'),
+            'button' => ['label' => '✓  Approve', 'url' => $url . '?d=approve'],
+            'buttonColor' => '#059669',
+            'secondary' => ['label' => '✕  Reject', 'url' => $url . '?d=reject'],
+            'footer' => 'No login is needed. This link is personal to you and expires in 14 days. Reply to this email to ask the technician a question.',
         ]);
-        if (!$safeSend((string) $a['approverEmail'], (string) $a['approverName'], 'Approval needed: ' . $a['item'] . ' (' . ($a['ticketRef'] ?? '') . ')', $html, (string) ($a['requestedBy'] ?? ''))) {
+        $subject = "Approval needed: {$type} — {$a['item']}" . ($cost ? " ({$cost})" : '') . ' [' . ($a['ticketRef'] ?? '') . ']';
+        if (!$safeSend((string) $a['approverEmail'], (string) $a['approverName'], $subject, $html, (string) ($a['requestedBy'] ?? ''))) {
             fail('The email could not be sent. Check the email settings on the server.', 502);
         }
         $firstSend = empty($a['emailedAt']);

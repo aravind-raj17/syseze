@@ -6,10 +6,15 @@ declare(strict_types=1);
  * Publishes firestore.rules via the Firebase Rules REST API using a service
  * account key (no firebase-tools / extra IAM roles needed).
  *
- *   php scripts/deploy-firestore-rules.php <service-account.json> [rules-file]
+ *   php scripts/deploy-firestore-rules.php <service-account.json> [rules-file] [--dry-run]
+ *
+ * --dry-run compiles the rules on Firebase (reporting any errors) without
+ * publishing them.
  */
 
-[$saPath, $rulesPath] = [$argv[1] ?? '', $argv[2] ?? __DIR__ . '/../firestore.rules'];
+$dryRun = in_array('--dry-run', $argv, true);
+$args = array_values(array_filter(array_slice($argv, 1), fn ($a) => $a !== '--dry-run'));
+[$saPath, $rulesPath] = [$args[0] ?? '', $args[1] ?? __DIR__ . '/../firestore.rules'];
 $sa = json_decode((string) @file_get_contents($saPath), true);
 $rules = (string) @file_get_contents($rulesPath);
 if (!$sa || empty($sa['private_key']) || $rules === '') {
@@ -47,6 +52,7 @@ $base = "https://firebaserules.googleapis.com/v1/projects/{$project}";
 [$code, $rs] = http('POST', "$base/rulesets", $auth, json_encode(['source' => ['files' => [['name' => 'firestore.rules', 'content' => $rules]]]]));
 if ($code !== 200) { fwrite(STDERR, "ruleset rejected ($code): " . json_encode($rs, JSON_PRETTY_PRINT) . "\n"); exit(1); }
 echo "Ruleset compiled: {$rs['name']}\n";
+if ($dryRun) { echo "Dry run: not published.\n"; exit(0); }
 
 // 2. Point the Firestore release at it.
 $release = "projects/{$project}/releases/cloud.firestore";

@@ -51,7 +51,7 @@ export function subscribeAllApprovals(onData) {
   );
 }
 
-export async function createApproval({ ticket, clientName, item, amount, currency, notes, approverName, approverEmail }, requester) {
+export async function createApproval({ ticket, clientName, requestType, item, costText, notes, approverName, approverEmail }, requester) {
   const token = randomToken();
   const expiresAt = Timestamp.fromMillis(Date.now() + APPROVAL_TTL_DAYS * 86400000);
   await setDoc(doc(db, 'approvals', token), {
@@ -61,9 +61,14 @@ export async function createApproval({ ticket, clientName, item, amount, currenc
     clientId: ticket.clientId,
     clientName: clientName || '',
     requesterName: ticket.requesterName || ticket.requester || '',
+    requesterEmail: (ticket.requester || '').toLowerCase(),
+    ticketCategory: ticket.category || '',
+    ticketDescription: (ticket.description || '').slice(0, 2000),
+    requestType: requestType || 'Other',
     item: item.trim(),
-    amount: Number(amount) || 0,
-    currency,
+    costText: (costText || '').trim(),
+    amount: 0,
+    currency: '',
     notes: (notes || '').trim(),
     approverName: approverName.trim(),
     approverEmail: approverEmail.trim().toLowerCase(),
@@ -81,6 +86,7 @@ export async function createApproval({ ticket, clientName, item, amount, currenc
     status: 'Awaiting Approval',
     approvalStatus: 'pending',
     approvalItem: item.trim(),
+    approvalType: requestType || 'Other',
     approverName: approverName.trim(),
     approvalRequestedAt: serverTimestamp(),
     approvalDecidedAt: null,
@@ -99,7 +105,7 @@ export async function createApproval({ ticket, clientName, item, amount, currenc
   }, { touch: false });
   await addComment(ticket.id, {
     type: 'system',
-    content: `Approval requested from ${approverName} <${approverEmail}> for "${item}" (${currency} ${Number(amount).toFixed(2)}) by ${requester.email}.`,
+    content: `Approval requested from ${approverName} <${approverEmail}> — ${requestType}: "${item}"${costText ? ` (${costText.trim()})` : ''} by ${requester.email}.`,
     authorEmail: requester.email,
     visibility: 'internal',
     requesterUid: ticket.requesterUid,

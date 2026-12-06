@@ -82,6 +82,7 @@ export const EMPTY_USER_FORM = {
   password: '',
   role: 'agent',
   clientId: '',
+  isSponsor: false,
 };
 
 // Shared password policy for registration, admin-created users and password

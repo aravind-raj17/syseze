@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
+import { useUsers } from '../../hooks/useUsers';
 import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
-import { CURRENCIES, ticketRef } from '../../ticketConstants';
+import { APPROVAL_TYPES, approvalCost, defaultApprovalType, ticketRef } from '../../ticketConstants';
+import Avatar from '../ui/Avatar';
 import Modal from '../ui/Modal';
 import Icon from '../ui/Icon';
 import { useToast } from '../ui/Toast';
@@ -23,16 +25,83 @@ export function money(amount, currency) {
 }
 
 function mailtoFor(a) {
-  const subject = `Approval needed: ${a.item} (${a.ticketRef})`;
+  const cost = approvalCost(a);
+  const subject = `Approval needed: ${a.requestType ? `${a.requestType} — ` : ''}${a.item}${cost ? ` (${cost})` : ''} [${a.ticketRef}]`;
   const body = `Hi ${a.approverName},\n\nPlease review and approve or reject the following request:\n\n` +
-    `Item: ${a.item}\nCost: ${money(a.amount, a.currency)}\nTicket: ${a.ticketRef} — ${a.ticketTitle}\n` +
+    `${a.requestType ? `Type: ${a.requestType}\n` : ''}What: ${a.item}\n${cost ? `Cost: ${cost}\n` : ''}Ticket: ${a.ticketRef} — ${a.ticketTitle}\n` +
     `${a.notes ? `Notes: ${a.notes}\n` : ''}\nApprove or reject here (no login needed):\n${approvalUrl(a.id)}\n\nThank you,\n${a.requestedByName}`;
   return `mailto:${a.approverEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-export default function ApprovalPanel({ ticket, approvals, client, settings, highlight }) {
+const norm = (e) => (e || '').trim().toLowerCase();
+
+// Type-ahead over the company's registered people; business sponsors first.
+function SponsorPicker({ candidates, name, email, onPick, onName, onEmail }) {
+  const [open, setOpen] = useState(false);
+  const q = name.trim().toLowerCase();
+  const matches = candidates
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || c.email.includes(q))
+    .slice(0, 8);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+        <label htmlFor="sponsor-name">Business sponsor (approver)</label>
+        <input
+          id="sponsor-name"
+          className="input"
+          autoComplete="off"
+          value={name}
+          placeholder="Start typing a name…"
+          onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onChange={(e) => { onName(e.target.value); setOpen(true); }}
+        />
+        {open && matches.length > 0 && (
+          <ul className="mt-1 max-h-56 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+            {matches.map((c) => (
+              <li key={c.email}>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(c); setOpen(false); }}
+                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <Avatar name={c.name} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-slate-900 dark:text-white">{c.name}</span>
+                    <span className="block truncate text-xs font-normal text-slate-500">{c.email}</span>
+                  </span>
+                  {c.sponsor && <span className="chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+        Sponsor email
+        <input type="email" className="input" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="Filled in when you pick a name" />
+      </label>
+    </div>
+  );
+}
+
+export default function ApprovalPanel({ ticket, approvals, client, highlight }) {
   const { me } = useAuth();
   const toast = useToast();
+  const { users } = useUsers();
+
+  // People who can approve: active users of this ticket's company (sponsors
+  // first), plus the company's default approver. Never the person who
+  // raised the ticket, and never the technician asking.
+  const blocked = useMemo(() => new Set([norm(ticket.requester), norm(me?.email)]), [ticket.requester, me?.email]);
+  const candidates = useMemo(() => {
+    const list = users
+      .filter((u) => u.role === 'client' && u.clientId === ticket.clientId && u.active !== false && u.email)
+      .map((u) => ({ name: u.name || u.email, email: norm(u.email), sponsor: !!u.isSponsor }));
+    if (client?.approverEmail && !list.some((c) => c.email === norm(client.approverEmail))) {
+      list.push({ name: client.approverName || client.approverEmail, email: norm(client.approverEmail), sponsor: true });
+    }
+    return list
+      .filter((c) => !blocked.has(c.email))
+      .sort((a, b) => Number(b.sponsor) - Number(a.sponsor) || a.name.localeCompare(b.name));
+  }, [users, ticket.clientId, client, blocked]);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -40,13 +109,15 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
   const [form, setForm] = useState(null);
 
   const startRequest = () => {
+    const sponsors = candidates.filter((c) => c.sponsor);
+    const first = sponsors.length === 1 ? sponsors[0] : null;
     setForm({
+      requestType: defaultApprovalType(ticket.category),
       item: '',
-      amount: '',
-      currency: settings?.currency || 'MYR',
+      costText: '',
       notes: '',
-      approverName: client?.approverName || client?.contactPerson || '',
-      approverEmail: client?.approverEmail || client?.contactEmail || '',
+      approverName: first?.name || '',
+      approverEmail: first?.email || '',
     });
     setError('');
     setOpen(true);
@@ -56,8 +127,9 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
 
   const submit = async () => {
     if (!form.item.trim()) return setError('Describe what needs approval.');
-    if (!(Number(form.amount) >= 0) || form.amount === '') return setError('Enter the estimated cost (0 if none).');
-    if (!form.approverName.trim() || !/^\S+@\S+\.\S+$/.test(form.approverEmail.trim())) return setError('Enter the approver’s name and a valid email.');
+    if (!form.approverName.trim() || !/^\S+@\S+\.\S+$/.test(form.approverEmail.trim())) return setError('Choose the business sponsor (name and a valid email).');
+    if (norm(form.approverEmail) === norm(ticket.requester)) return setError('The approver must be someone other than the person who raised this request.');
+    if (norm(form.approverEmail) === norm(me.email)) return setError('You cannot approve your own request. Choose the business sponsor.');
     setSaving(true);
     setError('');
     try {
@@ -66,7 +138,7 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
       if (res.emailed) {
         toast(`Approval request emailed to ${form.approverEmail}.`);
       } else {
-        setFallback({ id: res.token, ...form, amount: Number(form.amount), ticketRef: ticketRef(ticket), ticketTitle: ticket.title, requestedByName: me.name, reason: res.emailError });
+        setFallback({ id: res.token, ...form, ticketRef: ticketRef(ticket), ticketTitle: ticket.title, requestedByName: me.name, reason: res.emailError });
       }
     } catch (err) {
       console.error(err);
@@ -112,8 +184,8 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
       {approvals.length === 0 && (
         <p className="text-sm text-slate-500 dark:text-slate-400">
           {highlight
-            ? 'Hardware change? Send the cost to the client’s approver before ordering.'
-            : 'Need sign-off on a cost or change? Send an approval request by email.'}
+            ? 'Needs sign-off? Send it to the company’s business sponsor before going ahead.'
+            : 'Need sign-off on a purchase, software or access? Send it to the business sponsor.'}
         </p>
       )}
 
@@ -121,8 +193,9 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
         <div key={a.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
+              {a.requestType && <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">{a.requestType}</p>}
               <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{a.item}</p>
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{money(a.amount, a.currency)}</p>
+              {approvalCost(a) && <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{approvalCost(a)}</p>}
             </div>
             <span className={`chip ring-1 ring-inset capitalize ${APPROVAL_STYLES[a.status]}`}>{a.status}</span>
           </div>
@@ -150,7 +223,7 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
       <Modal
         open={open}
         title="Request approval"
-        subtitle="The approver gets an email with Approve / Reject buttons — no login needed."
+        subtitle="The business sponsor gets an email with everything they need and Approve / Reject buttons. No login needed."
         onClose={() => setOpen(false)}
         footer={
           <>
@@ -164,35 +237,34 @@ export default function ApprovalPanel({ ticket, approvals, client, settings, hig
         {form && (
           <div className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              What needs approval?
-              <input className="input" value={form.item} onChange={set('item')} placeholder="e.g. Replacement battery for Dell Latitude 5420" />
+              Type of request
+              <select className="input" value={form.requestType} onChange={set('requestType')}>
+                {APPROVAL_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
             </label>
-            <div className="grid grid-cols-[1fr_120px] gap-3">
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                Estimated cost
-                <input type="number" min="0" step="0.01" className="input" value={form.amount} onChange={set('amount')} placeholder="280.00" />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                Currency
-                <select className="input" value={form.currency} onChange={set('currency')}>
-                  {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-            </div>
             <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-              Notes for the approver <span className="font-normal text-slate-400">(optional)</span>
-              <textarea rows={3} className="input" value={form.notes} onChange={set('notes')} placeholder="Why it is needed, supplier, delivery time, warranty…" />
+              What needs approval?
+              <input className="input" maxLength={160} value={form.item} onChange={set('item')} placeholder="e.g. Replacement battery for Dell Latitude 5420 · Install Adobe Acrobat Pro" />
             </label>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                Approver name
-                <input className="input" value={form.approverName} onChange={set('approverName')} />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                Approver email
-                <input type="email" className="input" value={form.approverEmail} onChange={set('approverEmail')} />
-              </label>
-            </div>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+              <span>Details for the sponsor <span className="font-normal text-slate-400">(why it is needed, options, supplier, timing)</span></span>
+              <textarea rows={4} className="input" value={form.notes} onChange={set('notes')} placeholder="Battery health is at 41%, so the laptop only lasts an hour. Original Dell part, delivered in 3 days, 12-month warranty." />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+              <span>Cost <span className="font-normal text-slate-400">(optional — leave empty if there is no cost)</span></span>
+              <input className="input" maxLength={120} value={form.costText} onChange={set('costText')} placeholder="e.g. MYR 280 incl. delivery · MYR 85 per user per month" />
+            </label>
+            <SponsorPicker
+              candidates={candidates}
+              name={form.approverName}
+              email={form.approverEmail}
+              onPick={(c) => setForm((f) => ({ ...f, approverName: c.name, approverEmail: c.email }))}
+              onName={(v) => setForm((f) => ({ ...f, approverName: v, approverEmail: '' }))}
+              onEmail={(v) => setForm((f) => ({ ...f, approverEmail: v }))}
+            />
+            {candidates.length === 0 && (
+              <p className="text-xs text-slate-500">No registered people for this company yet — type the sponsor’s name and email. Mark people as <strong>Business sponsor</strong> in Users &amp; access so they are suggested here.</p>
+            )}
             {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
           </div>
         )}

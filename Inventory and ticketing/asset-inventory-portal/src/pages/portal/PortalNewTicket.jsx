@@ -10,6 +10,48 @@ const URGENCY = [
   { value: 'Medium', label: 'Soon, please', hint: 'Slowing me down' },
   { value: 'High', label: 'Urgent', hint: 'I can’t work' },
 ];
+const ONBOARDING = 'New Staff Onboarding';
+const EQUIPMENT = ['Laptop', 'Desktop', 'Monitor', 'Keyboard & mouse', 'Headset', 'Docking station', 'Mobile phone'];
+const ACCOUNTS = ['Email account (Microsoft 365)', 'Microsoft Office apps', 'Microsoft Teams', 'Shared drives / folders', 'VPN / remote access', 'Printer access', 'Accounting / ERP system'];
+const EMPTY_ONBOARDING = {
+  fullName: '', jobTitle: '', department: '', startDate: '', manager: '', employmentType: 'Full-time',
+  workLocation: 'Office', equipment: ['Laptop'], accounts: ['Email account (Microsoft 365)', 'Microsoft Office apps', 'Microsoft Teams'],
+  software: '', access: '', notes: '',
+};
+
+function onboardingText(o) {
+  const lines = [
+    `New joiner: ${o.fullName}`,
+    `Job title: ${o.jobTitle}`,
+    o.department && `Department: ${o.department}`,
+    `Start date: ${o.startDate}`,
+    o.manager && `Reporting manager: ${o.manager}`,
+    `Employment type: ${o.employmentType}`,
+    `Work location: ${o.workLocation}`,
+    '',
+    `Equipment needed: ${o.equipment.length ? o.equipment.join(', ') : 'None'}`,
+    `Accounts needed: ${o.accounts.length ? o.accounts.join(', ') : 'None'}`,
+    o.software && `Other software: ${o.software}`,
+    o.access && `Systems / folders to access: ${o.access}`,
+    o.notes && `\nNotes: ${o.notes}`,
+  ];
+  return lines.filter((l) => typeof l === 'string').join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function Checks({ options, value, onChange }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {options.map((o) => (
+        <label key={o} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
+          <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={value.includes(o)}
+            onChange={(e) => onChange(e.target.checked ? [...value, o] : value.filter((x) => x !== o))} />
+          {o}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 const IMPACT = [
   { value: 'Low', label: 'Just me' },
   { value: 'Medium', label: 'My team' },
@@ -45,23 +87,38 @@ export default function PortalNewTicket() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [created, setCreated] = useState(null);
+  const [onb, setOnb] = useState(EMPTY_ONBOARDING);
+  const isOnboarding = category === ONBOARDING;
+  const setO = (k) => (e) => setOnb((o) => ({ ...o, [k]: e.target.value }));
 
   const submit = async (e) => {
     e.preventDefault();
     if (!category) return setError('Choose what the problem is about.');
-    if (title.trim().length < 4) return setError('Give your request a short title.');
-    if (description.trim().length < 10) return setError('Please describe the problem in a little more detail.');
+    let values;
+    if (isOnboarding) {
+      if (!onb.fullName.trim() || !onb.jobTitle.trim() || !onb.startDate) return setError('Enter the new joiner’s name, job title and start date.');
+      const o = Object.fromEntries(Object.entries(onb).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
+      const daysAway = (new Date(o.startDate).getTime() - Date.now()) / 86400000;
+      values = {
+        title: `New joiner: ${o.fullName} (${o.jobTitle}) — starts ${o.startDate}`.slice(0, 200),
+        description: onboardingText(o),
+        category, urgency: daysAway <= 3 ? 'High' : 'Medium', impact: 'Low', location: o.workLocation,
+        clientId, type: 'Request', source: 'Portal', assetId: '', dueDate: o.startDate, assignedTo: '', observers: '',
+        onboarding: o,
+      };
+    } else {
+      if (title.trim().length < 4) return setError('Give your request a short title.');
+      if (description.trim().length < 10) return setError('Please describe the problem in a little more detail.');
+      values = {
+        title, description, category, urgency, impact, location,
+        clientId, type: category === 'Hardware' || category === 'Software' ? 'Request' : 'Incident',
+        source: 'Portal', assetId: '', dueDate: '', assignedTo: '', observers: '',
+      };
+    }
     setSaving(true);
     setError('');
     try {
-      const id = await createTicket(
-        {
-          title, description, category, urgency, impact, location,
-          clientId, type: category === 'Hardware' || category === 'Software' ? 'Request' : 'Incident',
-          source: 'Portal', assetId: '', dueDate: '', assignedTo: '', observers: '',
-        },
-        me,
-      );
+      const id = await createTicket(values, me);
       setCreated(id);
     } catch {
       setError('We could not submit your request. Please check your connection and try again.');
@@ -97,8 +154,8 @@ export default function PortalNewTicket() {
         <button type="button" onClick={() => navigate('/portal')} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
           <Icon name="chevronLeft" className="h-4 w-4" /> My requests
         </button>
-        <h1 className="page-title">Report an issue</h1>
-        <p className="page-subtitle">A few quick details help us fix it faster.</p>
+        <h1 className="page-title">Report an issue or make a request</h1>
+        <p className="page-subtitle">A few quick details help us sort it out faster.</p>
       </div>
 
       <section className="card flex flex-col gap-4 p-5 sm:p-6">
@@ -115,11 +172,61 @@ export default function PortalNewTicket() {
         {category === 'Hardware' && (
           <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-800 dark:bg-sky-500/10 dark:text-sky-200">
             <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
-            If a part needs replacing (for example a battery), we will send the cost to your manager for approval before ordering.
+            If a part needs replacing (for example a battery), we will send the cost to your business sponsor for approval before ordering.
+          </p>
+        )}
+        {isOnboarding && (
+          <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-800 dark:bg-sky-500/10 dark:text-sky-200">
+            <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
+            Tell us about the new joiner and what they need. We will prepare everything and send any costs to your business sponsor for approval.
           </p>
         )}
       </section>
 
+      {isOnboarding && (
+        <section className="card flex flex-col gap-5 p-5 sm:p-6">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white"><span className="text-brand-600">2.</span> About the new joiner</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Full name *<input className="input" value={onb.fullName} onChange={setO('fullName')} /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Job title *<input className="input" value={onb.jobTitle} onChange={setO('jobTitle')} /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Department<input className="input" value={onb.department} onChange={setO('department')} /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Start date *<input type="date" className="input" value={onb.startDate} onChange={setO('startDate')} /></label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Reporting manager<input className="input" value={onb.manager} onChange={setO('manager')} /></label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Employment
+                <select className="input" value={onb.employmentType} onChange={setO('employmentType')}>{['Full-time', 'Part-time', 'Contract', 'Intern'].map((x) => <option key={x}>{x}</option>)}</select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">Works from
+                <select className="input" value={onb.workLocation} onChange={setO('workLocation')}>{['Office', 'Remote', 'Hybrid'].map((x) => <option key={x}>{x}</option>)}</select>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Equipment needed</p>
+            <Checks options={EQUIPMENT} value={onb.equipment} onChange={(v) => setOnb((o) => ({ ...o, equipment: v }))} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Accounts &amp; access</p>
+            <Checks options={ACCOUNTS} value={onb.accounts} onChange={(v) => setOnb((o) => ({ ...o, accounts: v }))} />
+          </div>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+            <span>Other software needed <span className="font-normal text-slate-400">(optional)</span></span>
+            <input className="input" value={onb.software} onChange={setO('software')} placeholder="e.g. Adobe Acrobat, AutoCAD, Zoom" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+            <span>Systems, folders or mailing lists to access <span className="font-normal text-slate-400">(optional)</span></span>
+            <input className="input" value={onb.access} onChange={setO('access')} placeholder="e.g. Finance shared drive, sales@ mailbox" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+            <span>Anything else we should know? <span className="font-normal text-slate-400">(optional)</span></span>
+            <textarea rows={3} className="input" value={onb.notes} onChange={setO('notes')} />
+          </label>
+        </section>
+      )}
+
+      {!isOnboarding && (
+      <>
       <section className="card flex flex-col gap-4 p-5 sm:p-6">
         <p className="text-sm font-semibold text-slate-900 dark:text-white"><span className="text-brand-600">2.</span> Tell us what is happening</p>
         <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -155,6 +262,8 @@ export default function PortalNewTicket() {
           ))}
         </div>
       </section>
+      </>
+      )}
 
       {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300" role="alert">{error}</p>}
 

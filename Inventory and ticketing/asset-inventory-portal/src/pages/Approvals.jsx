@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAllApprovals } from '../hooks/useApprovals';
-import { APPROVAL_STYLES, money } from '../components/tickets/ApprovalPanel';
+import { APPROVAL_STYLES } from '../components/tickets/ApprovalPanel';
+import { approvalCost } from '../ticketConstants';
 import { fullDate, timeAgo } from '../components/tickets/Conversation';
 import EmptyState from '../components/ui/EmptyState';
 import Icon from '../components/ui/Icon';
@@ -15,16 +16,12 @@ export default function Approvals() {
 
   const rows = useMemo(() => (tab === 'all' ? approvals : approvals.filter((a) => a.status === tab)), [approvals, tab]);
   const count = (s) => (s === 'all' ? approvals.length : approvals.filter((a) => a.status === s).length);
-  const approvedTotal = approvals.filter((a) => a.status === 'approved').reduce((acc, a) => {
-    acc[a.currency] = (acc[a.currency] || 0) + (a.amount || 0);
-    return acc;
-  }, {});
 
   return (
     <div className="page">
       <div>
         <h1 className="page-title">Approvals</h1>
-        <p className="page-subtitle">Cost and change requests sent to clients for sign-off.</p>
+        <p className="page-subtitle">Purchases, software, access and onboarding sent to business sponsors for sign-off.</p>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -32,7 +29,7 @@ export default function Approvals() {
           ['Waiting', count('pending'), 'text-amber-600', 'clock'],
           ['Approved', count('approved'), 'text-emerald-600', 'check'],
           ['Rejected', count('rejected'), 'text-red-600', 'x'],
-          ['Approved value', Object.entries(approvedTotal).map(([c, v]) => money(v, c)).join(' · ') || '—', 'text-brand-600', 'chart'],
+          ['All requests', count('all'), 'text-brand-600', 'chart'],
         ].map(([label, value, color, icon]) => (
           <div key={label} className="card flex items-center gap-3 p-4">
             <span className={`flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800 ${color}`}><Icon name={icon} className="h-5 w-5" /></span>
@@ -73,11 +70,12 @@ export default function Approvals() {
               {rows.map((a) => (
                 <tr key={a.id} onClick={() => navigate(`/tickets/${a.ticketId}`)} className="table-row cursor-pointer hover:bg-brand-50/40 dark:hover:bg-slate-800/50">
                   <td className="px-4 py-3">
+                    {a.requestType && <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">{a.requestType}</p>}
                     <p className="font-medium text-slate-900 dark:text-white">{a.item}</p>
                     <p className="text-xs text-slate-500">{a.ticketRef} · {a.ticketTitle}</p>
                   </td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{a.clientName}</td>
-                  <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{money(a.amount, a.currency)}</td>
+                  <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{approvalCost(a) || <span className="font-normal text-slate-400">No cost</span>}</td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{a.approverName}<span className="block text-xs text-slate-400">{a.approverEmail}</span></td>
                   <td className="px-4 py-3">
                     <span className={`chip ring-1 ring-inset capitalize ${APPROVAL_STYLES[a.status]}`}>{a.status}</span>

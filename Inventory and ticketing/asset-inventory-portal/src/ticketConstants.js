@@ -26,6 +26,7 @@ export const TICKET_CATEGORIES = [
   'Account & Access',
   'Email',
   'Printer',
+  'New Staff Onboarding',
   'Other',
 ];
 
@@ -37,11 +38,46 @@ export const CATEGORY_META = {
   'Account & Access': { emoji: '🔑', hint: 'Login, password, permissions' },
   Email: { emoji: '✉️', hint: 'Outlook, mailbox, calendar, spam' },
   Printer: { emoji: '🖨️', hint: 'Printing, scanning, toner' },
+  'New Staff Onboarding': { emoji: '🧑‍💼', hint: 'Set up laptop, email and access for a new joiner' },
   Other: { emoji: '💬', hint: 'Anything else' },
 };
 
 // Hardware purchases/replacements usually need the client's sign-off on cost.
-export const APPROVAL_HINT_CATEGORIES = ['Hardware'];
+export const APPROVAL_HINT_CATEGORIES = ['Hardware', 'Software', 'New Staff Onboarding'];
+
+// What an approval request is for. Shown to the business sponsor.
+export const APPROVAL_TYPES = [
+  'Hardware replacement / repair',
+  'New device purchase',
+  'Software installation',
+  'Software licence / subscription',
+  'Access / permissions',
+  'New staff onboarding',
+  'Other',
+];
+
+/** Best default approval type for a ticket category. */
+export function defaultApprovalType(category) {
+  return {
+    Hardware: 'Hardware replacement / repair',
+    Software: 'Software installation',
+    'Account & Access': 'Access / permissions',
+    'New Staff Onboarding': 'New staff onboarding',
+  }[category] || 'Other';
+}
+
+/** Cost text for an approval: free text (new) or amount + currency (older requests). */
+export function approvalCost(a) {
+  if (a?.costText) return a.costText;
+  if (a?.amount > 0) {
+    try {
+      return new Intl.NumberFormat(undefined, { style: 'currency', currency: a.currency || 'MYR' }).format(a.amount);
+    } catch {
+      return `${a.currency || ''} ${Number(a.amount).toFixed(2)}`;
+    }
+  }
+  return '';
+}
 
 export const REQUEST_SOURCES = ['Portal', 'Email', 'Phone', 'Walk-in'];
 

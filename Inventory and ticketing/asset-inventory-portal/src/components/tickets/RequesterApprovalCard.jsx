@@ -41,6 +41,7 @@ export default function RequesterApprovalCard({ ticket }) {
           <p className="font-semibold text-slate-900 dark:text-white">Approval</p>
           <span className={`chip ${st.chip}`}>{st.label}</span>
         </div>
+        {ticket.approvalType && <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">{ticket.approvalType}</p>}
         <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
           {ticket.approvalStatus === 'pending' && <>We have asked <strong>{approver}</strong> to approve {item}. Your technician will go ahead as soon as it is approved.</>}
           {ticket.approvalStatus === 'approved' && <><strong>{by}</strong> approved {item}. Your technician is now working on it.</>}

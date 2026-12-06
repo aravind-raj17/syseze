@@ -92,6 +92,7 @@ export async function createTicket(values, actor, { requester, client } = {}) {
     assignedTo,
     assignedToName,
     dueDate: values.dueDate || null,
+    ...(values.onboarding ? { onboarding: values.onboarding } : {}),
     createdBy: actor.email,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
