@@ -1,50 +1,113 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
-import ProtectedRoute from './auth/ProtectedRoute';
-import AdminRoute from './auth/AdminRoute';
+import ProtectedRoute, { FullPageLoader, RequireClient, RequirePerm, RequireStaff, RoleHome } from './auth/ProtectedRoute';
 import IdleLogoutWatcher from './auth/IdleLogoutWatcher';
 import Login from './auth/Login';
-import Navbar from './components/Navbar';
+import Register from './auth/Register';
+import ForgotPassword from './auth/ForgotPassword';
+import StaffShell from './components/layout/StaffShell';
+import ClientShell from './components/layout/ClientShell';
+import { ToastProvider } from './components/ui/Toast';
+import { PERMISSIONS as P } from './roleConstants';
+import { useAuth } from './auth/AuthContext';
 import Dashboard from './pages/Dashboard';
 import ClientList from './pages/ClientList';
-import ClientAssets from './pages/ClientAssets';
-import EmployeeList from './pages/EmployeeList';
+const ClientAssets = lazy(() => import('./pages/ClientAssets'));
+const EmployeeList = lazy(() => import('./pages/EmployeeList'));
 import TicketList from './pages/TicketList';
 import TicketDetail from './pages/TicketDetail';
-import Reports from './pages/Reports';
-import DailyTasks from './pages/DailyTasks';
+import Approvals from './pages/Approvals';
+import ApprovePage from './pages/ApprovePage';
+const Reports = lazy(() => import('./pages/Reports'));
+const DailyTasks = lazy(() => import('./pages/DailyTasks'));
 import UserManagement from './pages/UserManagement';
+import Settings from './pages/Settings';
+import Account from './pages/Account';
+import PortalHome from './pages/portal/PortalHome';
+import PortalNewTicket from './pages/portal/PortalNewTicket';
+import PortalTicket from './pages/portal/PortalTicket';
 
-function AppLayout({ children }) {
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-      <IdleLogoutWatcher />
-      <Navbar />
-      {children}
-    </div>
-  );
+const Staff = ({ children }) => (
+  <>
+    <IdleLogoutWatcher />
+    <StaffShell>
+      <Suspense fallback={<FullPageLoader label="Loading…" />}>{children}</Suspense>
+    </StaffShell>
+  </>
+);
+
+const Client = ({ children }) => (
+  <>
+    <IdleLogoutWatcher />
+    <ClientShell>{children}</ClientShell>
+  </>
+);
+
+function AccountRoute() {
+  const { isClient } = useAuth();
+  return isClient ? <Client><Account /></Client> : <Staff><Account /></Staff>;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route element={<ProtectedRoute />}>
-          <Route path="/dashboard" element={<AppLayout><Dashboard /></AppLayout>} />
-          <Route path="/clients" element={<AppLayout><ClientList /></AppLayout>} />
-          <Route path="/clients/:clientId" element={<AppLayout><ClientAssets /></AppLayout>} />
-          <Route path="/clients/:clientId/employees" element={<AppLayout><EmployeeList /></AppLayout>} />
-          <Route path="/tickets" element={<AppLayout><TicketList /></AppLayout>} />
-          <Route path="/tickets/:ticketId" element={<AppLayout><TicketDetail /></AppLayout>} />
-          <Route path="/daily-tasks" element={<AppLayout><DailyTasks /></AppLayout>} />
-          <Route element={<AdminRoute />}>
-            <Route path="/reports" element={<AppLayout><Reports /></AppLayout>} />
-            <Route path="/admin/users" element={<AppLayout><UserManagement /></AppLayout>} />
+    <ToastProvider>
+      <AuthProvider>
+        <Routes>
+          {/* Public */}
+          <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/register/:token" element={<Register />} />
+          <Route path="/approve/:token" element={<ApprovePage />} />
+
+          {/* Signed in */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/" element={<RoleHome />} />
+            <Route path="/account" element={<AccountRoute />} />
+
+            {/* Client users: self-service portal */}
+            <Route element={<RequireClient />}>
+              <Route path="/portal" element={<Client><PortalHome /></Client>} />
+              <Route path="/portal/new" element={<Client><PortalNewTicket /></Client>} />
+              <Route path="/portal/tickets/:ticketId" element={<Client><PortalTicket /></Client>} />
+            </Route>
+
+            {/* Staff */}
+            <Route element={<RequireStaff />}>
+              <Route path="/dashboard" element={<Staff><Dashboard /></Staff>} />
+
+              <Route element={<RequirePerm perm={P.TICKETS_MANAGE} />}>
+                <Route path="/tickets" element={<Staff><TicketList /></Staff>} />
+                <Route path="/tickets/:ticketId" element={<Staff><TicketDetail /></Staff>} />
+                <Route path="/approvals" element={<Staff><Approvals /></Staff>} />
+              </Route>
+
+              <Route element={<RequirePerm perm={P.DAILY_TASKS} />}>
+                <Route path="/daily-tasks" element={<Staff><DailyTasks /></Staff>} />
+              </Route>
+
+              <Route element={<RequirePerm perm={P.INVENTORY} />}>
+                <Route path="/clients" element={<Staff><ClientList /></Staff>} />
+                <Route path="/clients/:clientId" element={<Staff><ClientAssets /></Staff>} />
+                <Route path="/clients/:clientId/employees" element={<Staff><EmployeeList /></Staff>} />
+              </Route>
+
+              <Route element={<RequirePerm perm={P.REPORTS} />}>
+                <Route path="/reports" element={<Staff><Reports /></Staff>} />
+              </Route>
+              <Route element={<RequirePerm anyOf={[P.USERS_MANAGE, P.USERS_RESET]} />}>
+                <Route path="/admin/users" element={<Staff><UserManagement /></Staff>} />
+              </Route>
+              <Route element={<RequirePerm perm={P.SETTINGS} />}>
+                <Route path="/settings" element={<Staff><Settings /></Staff>} />
+              </Route>
+            </Route>
           </Route>
-        </Route>
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
-    </AuthProvider>
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+    </ToastProvider>
   );
 }

@@ -2,26 +2,27 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 
-const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+// Staff sessions (which can see every company's data) time out sooner than
+// client users, who may be mid-way through describing a problem.
+const STAFF_IDLE_MS = 5 * 60 * 1000; // unchanged from the original 5-minute policy
+const CLIENT_IDLE_MS = 15 * 60 * 1000;
 const ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'wheel'];
 
-// Renders nothing — just watches for user activity anywhere in the app and
-// signs out automatically after 5 minutes of silence, mirroring the kind of
-// session timeout admin tools like this are expected to have.
 export default function IdleLogoutWatcher() {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, isStaff, logout } = useAuth();
   const navigate = useNavigate();
   const timerRef = useRef(null);
 
   useEffect(() => {
     if (!currentUser) return undefined;
+    const timeout = isStaff ? STAFF_IDLE_MS : CLIENT_IDLE_MS;
 
     const resetTimer = () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(async () => {
         await logout();
         navigate('/login', { replace: true });
-      }, IDLE_TIMEOUT_MS);
+      }, timeout);
     };
 
     ACTIVITY_EVENTS.forEach((event) => window.addEventListener(event, resetTimer, { passive: true }));
@@ -31,7 +32,7 @@ export default function IdleLogoutWatcher() {
       ACTIVITY_EVENTS.forEach((event) => window.removeEventListener(event, resetTimer));
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [currentUser, logout, navigate]);
+  }, [currentUser, isStaff, logout, navigate]);
 
   return null;
 }

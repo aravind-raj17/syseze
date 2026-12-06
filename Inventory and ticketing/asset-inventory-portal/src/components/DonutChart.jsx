@@ -12,7 +12,7 @@ export default function DonutChart({ title, segments, totalLabel = 'Total' }) {
   let cumulative = 0;
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">
+    <div className="flex flex-col gap-4 card p-5 sm:flex-row sm:items-center">
       <div className="relative mx-auto shrink-0" style={{ width: SIZE, height: SIZE }}>
         <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="-rotate-90">
           <circle

@@ -1,28 +1,38 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
-import Logo from '../components/Logo';
+import AuthLayout, { AuthField, authButton, authInput } from './AuthLayout';
+import PasswordInput from './PasswordInput';
 
-function friendlyError(code) {
+export function friendlyAuthError(code) {
   switch (code) {
     case 'auth/invalid-email':
       return 'That email address looks invalid.';
     case 'auth/user-disabled':
-      return 'This account has been disabled.';
+      return 'This account has been disabled. Please contact your IT administrator.';
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
       return 'Incorrect email or password.';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Try again later.';
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Check your internet connection.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in or resetting your password.';
+    case 'auth/weak-password':
+      return 'That password is too weak.';
+    case 'auth/requires-recent-login':
+      return 'For security, please sign out and sign in again before doing this.';
     default:
-      return 'Something went wrong signing you in.';
+      return 'Something went wrong. Please try again.';
   }
 }
 
 export default function Login() {
   const { login, deactivatedNotice, clearDeactivatedNotice } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -30,7 +40,7 @@ export default function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email.trim() || !password.trim()) {
+    if (!email.trim() || !password) {
       setError('Enter your email and password.');
       return;
     }
@@ -38,77 +48,58 @@ export default function Login() {
     setSubmitting(true);
     try {
       await login(email.trim(), password);
-      navigate('/dashboard', { replace: true });
+      const from = location.state?.from;
+      navigate(from && from !== '/login' ? from : '/', { replace: true });
     } catch (err) {
-      setError(friendlyError(err.code));
+      setError(friendlyAuthError(err.code));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4">
-      <div className="cyber-backdrop">
-        <div className="cyber-glow cyber-glow--magenta" />
-        <div className="cyber-glow cyber-glow--blue" />
-        <div className="cyber-glow cyber-glow--indigo" />
-      </div>
-
-      <form
-        onSubmit={handleSubmit}
-        className="relative z-10 flex w-full max-w-[380px] flex-col gap-4 rounded-xl border border-white/10 bg-slate-900/70 p-8 shadow-2xl backdrop-blur-xl"
-      >
-        <Logo className="h-11 self-start" />
-
-        <div className="flex flex-col gap-0.5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">IT Operations</p>
-          <h1 className="text-xl font-semibold text-white">Asset Inventory Portal</h1>
-          <p className="text-sm text-slate-400">Sign in with your staff account.</p>
+    <AuthLayout>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
+        <div>
+          <p className="text-xs font-semibold tracking-[0.14em] text-pink-300 uppercase">Welcome back</p>
+          <h2 className="mt-1 text-2xl font-semibold text-white">Sign in to your account</h2>
+          <p className="mt-1 text-sm text-slate-400">Use the email and password you registered with.</p>
         </div>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-300">
-          Email
+        <AuthField label="Email">
           <input
             type="email"
-            autoComplete="email"
+            autoComplete="username"
             placeholder="you@company.com"
             value={email}
             onChange={(e) => { setEmail(e.target.value); clearDeactivatedNotice(); }}
-            className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30"
+            className={authInput}
           />
-        </label>
+        </AuthField>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-300">
-          Password
-          <input
-            type="password"
-            autoComplete="current-password"
-            placeholder="••••••••"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30"
-          />
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-sm font-medium text-slate-300">
+            <label htmlFor="login-password">Password</label>
+            <Link to="/forgot-password" className="text-xs font-medium text-brand-400 hover:text-brand-300">Forgot password?</Link>
+          </div>
+          <PasswordInput id="login-password" value={password} onChange={(e) => setPassword(e.target.value)} className={authInput} />
+        </div>
 
         {deactivatedNotice && (
-          <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-400">
-            Your account has been deactivated. Contact an admin if you think this is a mistake.
+          <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            Your account has been deactivated. Contact your IT administrator if you think this is a mistake.
           </p>
         )}
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300" role="alert">{error}</p>}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:opacity-60"
-        >
+        <button type="submit" disabled={submitting} className={authButton}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
 
-        <p className="text-xs text-slate-500">
-          Accounts are provisioned by an admin — there's no public sign-up.
+        <p className="text-center text-xs text-slate-500">
+          New here? Ask your IT administrator for your company&rsquo;s registration link.
         </p>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

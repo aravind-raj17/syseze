@@ -1,0 +1,481 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SysEze IT Service Portal — server API (Hostinger, PHP 8.1+).
+ *
+ * The React app is otherwise serverless (Firebase); this endpoint does the
+ * few things a browser must never be trusted with:
+ *   - sending email (ticket notifications, approval requests, feedback asks)
+ *   - Firebase Admin actions (temporary passwords, disabling logins)
+ *
+ * Every authenticated call carries a Firebase ID token which is verified
+ * here; the caller's role is then re-read from Firestore. Recipients and
+ * email content are always derived from Firestore data, never from the
+ * request body, so the endpoint can't be used as an open mail relay.
+ */
+
+use Syseze\PortalApi\Config;
+use Syseze\PortalApi\Firebase;
+use Syseze\PortalApi\Mail;
+use Syseze\PortalApi\RateLimit;
+
+ini_set('display_errors', '0');
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store');
+header('Referrer-Policy: no-referrer');
+header('X-Frame-Options: DENY');
+
+require __DIR__ . '/lib/Config.php';
+require __DIR__ . '/lib/RateLimit.php';
+
+function respond(array $data, int $status = 200): never
+{
+    http_response_code($status);
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function fail(string $message, int $status = 400): never
+{
+    respond(['ok' => false, 'error' => $message], $status);
+}
+
+const STAFF_ROLES = ['admin', 'agent', 'standard', 'helpdesk'];
+
+function ticketRef(string $id): string
+{
+    return 'TKT-' . strtoupper(substr($id, 0, 6));
+}
+
+function isStaffUser(?array $u): bool
+{
+    return $u !== null && in_array($u['role'] ?? '', STAFF_ROLES, true) && ($u['active'] ?? true) !== false;
+}
+
+$action = (string) ($_GET['action'] ?? '');
+$ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+
+// ------------------------------------------------------------ health (GET)
+if ($action === 'health') {
+    respond([
+        'ok' => true,
+        'email' => Config::smtpConfigured() && Config::vendorAutoload() !== null,
+        'admin' => Config::serviceAccountPath() !== null && Config::vendorAutoload() !== null,
+        'adminReport' => (bool) Config::env('ADMIN_REPORT_EMAIL'),
+    ]);
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    fail('Method not allowed.', 405);
+}
+
+// Same-origin only: browsers always send Origin on cross-site POSTs.
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($origin !== '') {
+    $allowed = array_filter(array_map('trim', explode(',', (string) Config::env('ALLOWED_ORIGINS', ''))));
+    $allowed[] = Config::portalUrl();
+    $allowed[] = 'https://assets.syseze.com';
+    $self = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
+    $allowed[] = $self;
+    if (!in_array(rtrim($origin, '/'), array_map(fn ($o) => rtrim($o, '/'), $allowed), true)) {
+        fail('Origin not allowed.', 403);
+    }
+}
+
+if (!RateLimit::hit('ip', $ip, 120, 600)) {
+    fail('Too many requests. Please wait a few minutes.', 429);
+}
+
+$autoload = Config::vendorAutoload();
+$saPath = Config::serviceAccountPath();
+if ($autoload === null || $saPath === null) {
+    fail('Server features are not configured yet.', 503);
+}
+require $autoload;
+require __DIR__ . '/lib/Firebase.php';
+require __DIR__ . '/lib/Mail.php';
+
+$raw = file_get_contents('php://input', false, null, 0, 65536) ?: '';
+$body = json_decode($raw, true);
+if (!is_array($body)) {
+    $body = [];
+}
+
+try {
+    $fb = new Firebase($saPath);
+} catch (Throwable $e) {
+    error_log('[portal-api] ' . $e->getMessage());
+    fail('Server features are not configured yet.', 503);
+}
+
+$portal = Config::portalUrl();
+
+// Helpers that need Firestore ---------------------------------------------
+
+$findUserByEmail = function (string $email) use ($fb): ?array {
+    $email = trim($email);
+    if ($email === '') {
+        return null;
+    }
+    return $fb->findOne('users', 'email', strtolower($email)) ?? $fb->findOne('users', 'email', $email);
+};
+
+$clientName = function (?string $clientId) use ($fb): string {
+    if (!$clientId) {
+        return '';
+    }
+    $c = $fb->getDoc('clients', $clientId);
+    return (string) ($c['name'] ?? '');
+};
+
+$safeSend = function (string $to, string $name, string $subject, string $html, ?string $replyTo = null): bool {
+    try {
+        Mail::send($to, $name, $subject, $html, $replyTo);
+        return true;
+    } catch (Throwable $e) {
+        error_log('[portal-api] send failed: ' . $e->getMessage());
+        return false;
+    }
+};
+
+$audit = function (string $actionName, string $actor, array $details) use ($fb): void {
+    try {
+        $fb->addDoc('auditLog', ['action' => $actionName, 'actorEmail' => $actor, 'details' => $details, 'at' => Firebase::now(), 'source' => 'server']);
+    } catch (Throwable $e) {
+        error_log('[portal-api] audit failed: ' . $e->getMessage());
+    }
+};
+
+// ------------------------------------------- public: approval decided
+// Called by the approver's browser (no account). The approval id is the
+// capability; we only email once, and only about a real recorded decision.
+if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
+    if (!RateLimit::hit('approval', $ip, 20, 600)) {
+        fail('Too many requests.', 429);
+    }
+    $id = (string) ($body['approvalId'] ?? '');
+    if (!preg_match('/^[a-f0-9]{48}$/', $id)) {
+        fail('Not found.', 404);
+    }
+    $a = $fb->getDoc('approvals', $id);
+    if (!$a || !in_array($a['status'] ?? '', ['approved', 'rejected'], true) || !empty($a['notifiedAt'])) {
+        respond(['ok' => true, 'sent' => 0]);
+    }
+    $fb->patchDoc('approvals', $id, ['notifiedAt' => Firebase::now()]);
+    $ticket = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
+    $recipients = array_unique(array_filter([strtolower((string) ($a['requestedBy'] ?? '')), strtolower((string) ($ticket['assignedTo'] ?? ''))]));
+    $approved = $a['status'] === 'approved';
+    $sent = 0;
+    foreach ($recipients as $to) {
+        $u = $findUserByEmail($to);
+        if (!isStaffUser($u)) {
+            continue;
+        }
+        $html = Mail::render([
+            'heading' => $approved ? 'Approval granted ✅' : 'Approval rejected',
+            'intro' => (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver')) . ($approved ? ' approved ' : ' rejected ') . 'the request below.',
+            'rows' => [
+                'Item' => (string) $a['item'],
+                'Cost' => ($a['currency'] ?? '') . ' ' . number_format((float) ($a['amount'] ?? 0), 2),
+                'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
+                'Company' => (string) ($a['clientName'] ?? ''),
+            ],
+            'quote' => (string) ($a['decisionComment'] ?? ''),
+            'button' => ['label' => 'Open ticket', 'url' => $portal . '/tickets/' . ($a['ticketId'] ?? '')],
+        ]);
+        $sent += $safeSend($to, (string) ($u['name'] ?? $to), '[' . ($a['ticketRef'] ?? '') . '] Approval ' . $a['status'] . ': ' . $a['item'], $html) ? 1 : 0;
+    }
+    respond(['ok' => true, 'sent' => $sent]);
+}
+
+// --------------------------------------------------- authenticate caller
+$authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+if (!preg_match('/^Bearer\s+(\S+)$/', $authHeader, $m)) {
+    fail('Not signed in.', 401);
+}
+try {
+    $claims = $fb->verifyIdToken($m[1]);
+} catch (Throwable $e) {
+    fail('Your session has expired. Please sign in again.', 401);
+}
+$callerUid = (string) $claims['sub'];
+$caller = $fb->getDoc('users', $callerUid);
+if (!$caller || ($caller['active'] ?? true) === false) {
+    fail('Access denied.', 403);
+}
+$callerEmail = strtolower((string) ($claims['email'] ?? $caller['email'] ?? ''));
+$callerIsStaff = isStaffUser($caller);
+$callerIsAdmin = ($caller['role'] ?? '') === 'admin';
+
+if (!RateLimit::hit('user', $callerUid, 60, 600)) {
+    fail('Too many requests. Please wait a few minutes.', 429);
+}
+
+// ------------------------------------------------------------ actions
+switch ($action) {
+
+    // ---------------------------------------------------------------- notify
+    case 'notify': {
+        $event = (string) ($body['event'] ?? '');
+        $ticketId = (string) ($body['ticketId'] ?? '');
+        $t = $fb->getDoc('tickets', $ticketId);
+        if (!$t) {
+            fail('Ticket not found.', 404);
+        }
+        $isRequester = ($t['requesterUid'] ?? null) === $callerUid || strtolower((string) ($t['requester'] ?? '')) === $callerEmail;
+        if (!$callerIsStaff && !$isRequester) {
+            fail('Access denied.', 403);
+        }
+
+        $ref = ticketRef($ticketId);
+        $company = $clientName($t['clientId'] ?? null);
+        $staffUrl = $portal . '/tickets/' . $ticketId;
+        $clientUrl = $portal . '/portal/tickets/' . $ticketId;
+        $requesterEmail = strtolower((string) ($t['requester'] ?? ''));
+        $requesterName = (string) ($t['requesterName'] ?? $requesterEmail);
+        $assigneeEmail = strtolower((string) ($t['assignedTo'] ?? ''));
+        $assignee = $assigneeEmail ? $findUserByEmail($assigneeEmail) : null;
+        $requesterUser = !empty($t['requesterUid']) ? $fb->getDoc('users', (string) $t['requesterUid']) : null;
+        $requesterIsClient = $requesterUser && ($requesterUser['role'] ?? '') === 'client' && ($requesterUser['active'] ?? true) !== false;
+        $sent = 0;
+
+        $ticketRows = [
+            'Reference' => $ref,
+            'Company' => $company,
+            'Requester' => $requesterName,
+            'Category' => (string) ($t['category'] ?? ''),
+            'Priority' => (string) ($t['priority'] ?? ''),
+        ];
+
+        switch ($event) {
+            case 'ticket_created':
+                if (!empty($t['notifiedCreatedAt'])) {
+                    respond(['ok' => true, 'sent' => 0]);
+                }
+                $fb->patchDoc('tickets', $ticketId, ['notifiedCreatedAt' => Firebase::now()]);
+                if (isStaffUser($assignee) && $assigneeEmail !== $callerEmail) {
+                    $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] New ticket: {$t['title']}", Mail::render([
+                        'heading' => 'New ticket assigned to you',
+                        'intro' => "{$requesterName}" . ($company ? " from {$company}" : '') . ' raised a new request.',
+                        'rows' => ['Title' => (string) $t['title']] + $ticketRows,
+                        'quote' => mb_strimwidth((string) ($t['description'] ?? ''), 0, 1500, '…'),
+                        'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ]), $requesterEmail) ? 1 : 0;
+                }
+                if ($requesterIsClient) {
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] We have received your request", Mail::render([
+                        'heading' => 'We have received your request',
+                        'intro' => "Hi {$requesterName},\nThanks for getting in touch. Your request has been logged" . (!empty($t['assignedToName']) ? " and assigned to {$t['assignedToName']}" : '') . '. We will keep you updated by email.',
+                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title'], 'Status' => 'New'],
+                        'button' => ['label' => 'Track your request', 'url' => $clientUrl],
+                    ])) ? 1 : 0;
+                }
+                break;
+
+            case 'ticket_assigned':
+                if (!$callerIsStaff) {
+                    fail('Access denied.', 403);
+                }
+                if (isStaffUser($assignee) && $assigneeEmail !== $callerEmail) {
+                    $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] Assigned to you: {$t['title']}", Mail::render([
+                        'heading' => 'A ticket has been assigned to you',
+                        'intro' => ($caller['name'] ?? $callerEmail) . ' assigned this ticket to you.',
+                        'rows' => ['Title' => (string) $t['title'], 'Status' => (string) $t['status']] + $ticketRows,
+                        'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ])) ? 1 : 0;
+                }
+                break;
+
+            case 'ticket_closed':
+                if (!$callerIsStaff) {
+                    fail('Access denied.', 403);
+                }
+                if (!in_array($t['status'] ?? '', ['Solved', 'Closed'], true) || !empty($t['feedbackRequestedAt']) || !empty($t['rating'])) {
+                    respond(['ok' => true, 'sent' => 0]);
+                }
+                if ($requesterIsClient) {
+                    $fb->patchDoc('tickets', $ticketId, ['feedbackRequestedAt' => Firebase::now()]);
+                    $rateUrl = $clientUrl . '?rate=1';
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] Resolved — how did we do?", Mail::render([
+                        'heading' => 'Your request has been resolved',
+                        'intro' => "Hi {$requesterName},\n" . (($t['assignedToName'] ?? '') ?: 'Our technician') . " has marked your request as resolved. We would love to know how we did — it only takes a few seconds.",
+                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title']],
+                        'button' => ['label' => '★★★★★  Rate our support', 'url' => $rateUrl],
+                        'secondary' => ['label' => 'Not fixed? Reopen', 'url' => $clientUrl],
+                    ])) ? 1 : 0;
+                }
+                break;
+
+            case 'ticket_reopened':
+                if (isStaffUser($assignee) && $assigneeEmail !== $callerEmail) {
+                    $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] Reopened: {$t['title']}", Mail::render([
+                        'heading' => 'Ticket reopened',
+                        'intro' => ($caller['name'] ?? $callerEmail) . ' reopened this ticket.',
+                        'rows' => ['Title' => (string) $t['title']] + $ticketRows,
+                        'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ])) ? 1 : 0;
+                }
+                break;
+
+            case 'ticket_rated':
+                if (!$isRequester || empty($t['rating']) || !empty($t['ratingNotifiedAt'])) {
+                    respond(['ok' => true, 'sent' => 0]);
+                }
+                $fb->patchDoc('tickets', $ticketId, ['ratingNotifiedAt' => Firebase::now()]);
+                if (isStaffUser($assignee)) {
+                    $stars = str_repeat('★', (int) $t['rating']) . str_repeat('☆', 5 - (int) $t['rating']);
+                    $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] Rated {$t['rating']}/5 by {$requesterName}", Mail::render([
+                        'heading' => "New rating: {$stars}",
+                        'intro' => "{$requesterName} rated the support on this ticket.",
+                        'rows' => ['Title' => (string) $t['title'], 'Rating' => "{$t['rating']} / 5"] + $ticketRows,
+                        'quote' => (string) ($t['feedback'] ?? ''),
+                        'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ])) ? 1 : 0;
+                }
+                break;
+
+            case 'comment_added': {
+                $commentId = (string) ($body['commentId'] ?? '');
+                $c = $fb->getDoc('ticketComments', $commentId);
+                if (!$c || ($c['ticketId'] ?? '') !== $ticketId || strtolower((string) ($c['authorEmail'] ?? '')) !== $callerEmail
+                    || ($c['type'] ?? '') !== 'followup' || !empty($c['notifiedAt'])
+                    || strtotime((string) ($c['createdAt'] ?? '')) < time() - 900) {
+                    respond(['ok' => true, 'sent' => 0]);
+                }
+                $fb->patchDoc('ticketComments', $commentId, ['notifiedAt' => Firebase::now()]);
+                $public = ($c['visibility'] ?? 'public') === 'public';
+                if ($callerIsStaff && $public && $requesterIsClient && $requesterEmail !== $callerEmail) {
+                    $sent += $safeSend($requesterEmail, $requesterName, "[{$ref}] New reply: {$t['title']}", Mail::render([
+                        'heading' => ($caller['name'] ?? 'Your technician') . ' replied to your request',
+                        'rows' => ['Reference' => $ref, 'Title' => (string) $t['title']],
+                        'quote' => mb_strimwidth((string) $c['content'], 0, 3000, '…'),
+                        'button' => ['label' => 'View and reply', 'url' => $clientUrl],
+                        'footer' => 'Please reply in the portal so your technician sees it straight away.',
+                    ])) ? 1 : 0;
+                } elseif ($isRequester && !$callerIsStaff && isStaffUser($assignee)) {
+                    $sent += $safeSend($assigneeEmail, (string) $assignee['name'], "[{$ref}] {$requesterName} replied: {$t['title']}", Mail::render([
+                        'heading' => "{$requesterName} replied",
+                        'rows' => ['Title' => (string) $t['title']] + $ticketRows,
+                        'quote' => mb_strimwidth((string) $c['content'], 0, 3000, '…'),
+                        'button' => ['label' => 'Open ticket', 'url' => $staffUrl],
+                    ]), $requesterEmail) ? 1 : 0;
+                }
+                break;
+            }
+
+            default:
+                fail('Unknown event.');
+        }
+        respond(['ok' => true, 'sent' => $sent]);
+    }
+
+    // --------------------------------------------------------- send_approval
+    case 'send_approval': {
+        if (!$callerIsStaff) {
+            fail('Access denied.', 403);
+        }
+        $id = (string) ($body['approvalId'] ?? '');
+        if (!preg_match('/^[a-f0-9]{48}$/', $id)) {
+            fail('Not found.', 404);
+        }
+        $a = $fb->getDoc('approvals', $id);
+        if (!$a) {
+            fail('Not found.', 404);
+        }
+        if (($a['status'] ?? '') !== 'pending') {
+            fail('This approval has already been decided.', 409);
+        }
+        if (!empty($a['emailedAt']) && strtotime((string) $a['emailedAt']) > time() - 120) {
+            fail('An email was sent less than 2 minutes ago. Please wait before resending.', 429);
+        }
+        if (!Config::smtpConfigured()) {
+            fail('Email is not configured on the server.', 503);
+        }
+        $url = $portal . '/approve/' . $id;
+        $html = Mail::render([
+            'heading' => 'Your approval is needed',
+            'intro' => 'Hi ' . (($a['approverName'] ?? '') ?: 'there') . ",\n" . ($a['requestedByName'] ?? 'Our technician') . ' needs your approval before going ahead with the following' . (!empty($a['clientName']) ? " for {$a['clientName']}" : '') . '.',
+            'rows' => array_filter([
+                'Item' => (string) $a['item'],
+                'Estimated cost' => ($a['currency'] ?? '') . ' ' . number_format((float) ($a['amount'] ?? 0), 2),
+                'For' => (string) ($a['requesterName'] ?? ''),
+                'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
+            ]),
+            'quote' => (string) ($a['notes'] ?? ''),
+            'button' => ['label' => 'Review & approve', 'url' => $url],
+            'secondary' => ['label' => 'Reject', 'url' => $url],
+            'footer' => 'This link is personal to you and expires in 14 days. No login is needed.',
+        ]);
+        if (!$safeSend((string) $a['approverEmail'], (string) $a['approverName'], 'Approval needed: ' . $a['item'] . ' (' . ($a['ticketRef'] ?? '') . ')', $html, (string) ($a['requestedBy'] ?? ''))) {
+            fail('The email could not be sent. Check the SMTP settings.', 502);
+        }
+        $fb->patchDoc('approvals', $id, ['emailedAt' => Firebase::now()]);
+        respond(['ok' => true]);
+    }
+
+    // ---------------------------------------------------------- set_password
+    case 'set_password': {
+        if (!$callerIsStaff) {
+            fail('Access denied.', 403);
+        }
+        $uid = (string) ($body['uid'] ?? '');
+        if ($uid === $callerUid) {
+            fail('Use My account to change your own password.');
+        }
+        $target = $fb->getDoc('users', $uid);
+        if (!$target) {
+            fail('User not found.', 404);
+        }
+        // Technicians/helpdesk may only reset client users; admins anyone.
+        if (!$callerIsAdmin && ($target['role'] ?? '') !== 'client') {
+            fail('Only an administrator can reset a staff password.', 403);
+        }
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+        $pw = '';
+        for ($i = 0; $i < 12; $i++) {
+            $pw .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+        $pw .= (string) random_int(10, 99);
+        try {
+            $fb->updateAuthUser($uid, ['password' => $pw, 'validSince' => (string) time()]);
+            $fb->patchDoc('users', $uid, ['mustChangePassword' => true]);
+        } catch (Throwable $e) {
+            error_log('[portal-api] set_password: ' . $e->getMessage());
+            fail('Could not reset the password (check the service account permissions).', 502);
+        }
+        $audit('user.password_reset', $callerEmail, ['uid' => $uid, 'email' => $target['email'] ?? '', 'method' => 'temporary']);
+        respond(['ok' => true, 'password' => $pw]);
+    }
+
+    // ---------------------------------------------------------- set_disabled
+    case 'set_disabled': {
+        if (!$callerIsAdmin) {
+            fail('Access denied.', 403);
+        }
+        $uid = (string) ($body['uid'] ?? '');
+        $disabled = (bool) ($body['disabled'] ?? true);
+        if ($uid === $callerUid) {
+            fail('You cannot disable your own account.');
+        }
+        if (!$fb->getDoc('users', $uid)) {
+            fail('User not found.', 404);
+        }
+        $changes = ['disableUser' => $disabled];
+        if ($disabled) {
+            $changes['validSince'] = (string) time(); // revoke existing sessions
+        }
+        try {
+            $fb->updateAuthUser($uid, $changes);
+        } catch (Throwable $e) {
+            fail('Could not update the login (check the service account permissions).', 502);
+        }
+        $audit($disabled ? 'user.login_disabled' : 'user.login_enabled', $callerEmail, ['uid' => $uid]);
+        respond(['ok' => true]);
+    }
+
+    default:
+        fail('Unknown action.', 404);
+}

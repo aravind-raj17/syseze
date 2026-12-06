@@ -1,30 +1,54 @@
 import { useEffect, useState } from 'react';
-import { ROLES, EMPTY_USER_FORM } from '../roleConstants';
+import { ASSIGNABLE_ROLES, EMPTY_USER_FORM, ROLE_DEFS, validatePassword } from '../roleConstants';
+import Modal from './ui/Modal';
+import Icon from './ui/Icon';
 
-export default function UserFormDialog({ open, saving, onSave, onClose }) {
+export function generatePassword() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const arr = new Uint32Array(14);
+  crypto.getRandomValues(arr);
+  let pw = Array.from(arr, (n) => alphabet[n % alphabet.length]).join('');
+  if (!/\d/.test(pw)) pw = `${pw.slice(0, 12)}7${pw.slice(13)}`;
+  return pw;
+}
+
+export function RolePicker({ value, onChange, roles = ASSIGNABLE_ROLES }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {roles.map((r) => (
+        <button
+          key={r}
+          type="button"
+          onClick={() => onChange(r)}
+          aria-pressed={value === r}
+          className={`rounded-xl border p-3 text-left transition ${value === r ? 'border-brand-500 bg-brand-50 ring-4 ring-brand-100 dark:bg-brand-500/10 dark:ring-brand-500/20' : 'border-slate-200 hover:border-slate-300 dark:border-slate-700'}`}
+        >
+          <span className="block text-sm font-semibold text-slate-900 dark:text-white">{ROLE_DEFS[r].label}</span>
+          <span className="block text-xs text-slate-500 dark:text-slate-400">{ROLE_DEFS[r].description}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function UserFormDialog({ open, saving, clients, onSave, onClose }) {
   const [values, setValues] = useState(EMPTY_USER_FORM);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (open) {
-      setValues(EMPTY_USER_FORM);
+      setValues({ ...EMPTY_USER_FORM, password: generatePassword() });
       setError('');
     }
   }, [open]);
 
-  if (!open) return null;
-
   const set = (field) => (e) => setValues((v) => ({ ...v, [field]: e.target.value }));
 
   const handleSave = async () => {
-    if (!values.name.trim() || !values.email.trim() || !values.password.trim()) {
-      setError('Name, Email and Password are required.');
-      return;
-    }
-    if (values.password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
+    if (!values.name.trim() || !values.email.trim()) return setError('Name and email are required.');
+    const pwErr = validatePassword(values.password);
+    if (pwErr) return setError(`Password: ${pwErr}`);
+    if (values.role === 'client' && !values.clientId) return setError('Choose the company this user belongs to.');
     try {
       await onSave(values);
     } catch (err) {
@@ -33,50 +57,45 @@ export default function UserFormDialog({ open, saving, onSave, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="w-full max-w-[440px] rounded-xl bg-white p-6 shadow-lg dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="text-base font-semibold text-slate-900 dark:text-white">Create user</h3>
-        <div className="mt-4 flex flex-col gap-4">
-          <Field label="Name *">
-            <input className="input" value={values.name} onChange={set('name')} />
-          </Field>
-          <Field label="Email *">
-            <input type="email" className="input" value={values.email} onChange={set('email')} />
-          </Field>
-          <Field label="Password *">
-            <input type="password" className="input" placeholder="At least 6 characters" value={values.password} onChange={set('password')} />
-          </Field>
-          <Field label="Access Level">
-            <select className="input" value={values.role} onChange={set('role')}>
-              {ROLES.map((r) => <option key={r} value={r}>{r === 'admin' ? 'Admin' : 'Standard'}</option>)}
+    <Modal
+      open={open}
+      size="lg"
+      title="Create user"
+      subtitle="They will be asked to choose their own password the first time they sign in."
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn btn-secondary">Cancel</button>
+          <button type="button" onClick={handleSave} disabled={saving} className="btn btn-primary">{saving ? 'Creating…' : 'Create user'}</button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Full name *"><input className="input" value={values.name} onChange={set('name')} /></Field>
+          <Field label="Email *"><input type="email" className="input" value={values.email} onChange={set('email')} /></Field>
+        </div>
+        <Field label="Temporary password *">
+          <div className="flex gap-2">
+            <input className="input font-mono" value={values.password} onChange={set('password')} />
+            <button type="button" className="btn btn-secondary" onClick={() => setValues((v) => ({ ...v, password: generatePassword() }))} title="Generate">
+              <Icon name="refresh" className="h-4 w-4" />
+            </button>
+          </div>
+          <span className="text-xs font-normal text-slate-500">Share it with the user privately (e.g. phone or chat). It works only until they set their own.</span>
+        </Field>
+        <Field label="Role"><RolePicker value={values.role} onChange={(role) => setValues((v) => ({ ...v, role }))} /></Field>
+        {values.role === 'client' && (
+          <Field label="Company *">
+            <select className="input" value={values.clientId} onChange={set('clientId')}>
+              <option value="">Select company…</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </Field>
-          {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-          >
-            {saving ? 'Creating…' : 'Create user'}
-          </button>
-        </div>
+        )}
+        {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -87,7 +106,7 @@ function friendlyError(code) {
     case 'auth/invalid-email':
       return 'That email address looks invalid.';
     case 'auth/weak-password':
-      return 'Password is too weak — use at least 6 characters.';
+      return 'Password is too weak.';
     default:
       return 'Something went wrong creating that user.';
   }

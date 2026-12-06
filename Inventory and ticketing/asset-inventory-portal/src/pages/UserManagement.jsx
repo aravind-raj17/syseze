@@ -1,28 +1,75 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useUsers } from '../hooks/useUsers';
-import { createUserWithRole, setUserActive, sendPasswordReset } from '../lib/users';
+import { useClients } from '../hooks/useClients';
+import { createUserWithRole, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
 import { useAuth } from '../auth/AuthContext';
-import UserFormDialog from '../components/UserFormDialog';
+import { PERMISSIONS, roleDef, normalizeRole } from '../roleConstants';
+import UserFormDialog, { RolePicker } from '../components/UserFormDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Modal from '../components/ui/Modal';
+import Avatar from '../components/ui/Avatar';
+import Icon from '../components/ui/Icon';
+import EmptyState from '../components/ui/EmptyState';
+import { useToast } from '../components/ui/Toast';
+import { timeAgo } from '../components/tickets/Conversation';
+
+const ROLE_CHIP = {
+  admin: 'bg-violet-50 text-violet-700 ring-violet-600/20 dark:bg-violet-500/10 dark:text-violet-300',
+  agent: 'bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300',
+  helpdesk: 'bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-300',
+  client: 'bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-700/50 dark:text-slate-300',
+  pending: 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300',
+};
 
 export default function UserManagement() {
-  const { currentUser } = useAuth();
+  const { me, can, currentUser } = useAuth();
+  const toast = useToast();
   const { users, loading } = useUsers();
+  const { clients } = useClients();
+  const canManage = can(PERMISSIONS.USERS_MANAGE);
+
+  const [tab, setTab] = useState(canManage ? 'staff' : 'client');
+  const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
   const [toggleTarget, setToggleTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
+  const [tempPw, setTempPw] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
 
-  const showNotice = (message) => {
-    setNotice(message);
-    setTimeout(() => setNotice(''), 5000);
-  };
+  const clientName = (id) => clients.find((c) => c.id === id)?.name || '—';
 
-  const handleSave = async (values) => {
+  const groups = useMemo(() => {
+    const g = { staff: [], client: [], pending: [], inactive: [] };
+    users.forEach((u) => {
+      const r = normalizeRole(u.role);
+      if (u.active === false) g.inactive.push(u);
+      else if (r === 'pending') g.pending.push(u);
+      else if (r === 'client') g.client.push(u);
+      else g.staff.push(u);
+    });
+    return g;
+  }, [users]);
+
+  const tabs = canManage
+    ? [['staff', 'Staff'], ['client', 'Client users'], ['pending', 'Pending'], ['inactive', 'Deactivated']]
+    : [['client', 'Client users']];
+
+  const rows = (groups[tab] || []).filter((u) => {
+    const q = search.trim().toLowerCase();
+    return !q || [u.name, u.email, clientName(u.clientId)].join(' ').toLowerCase().includes(q);
+  });
+
+  // Technicians/helpdesk may reset client passwords only; admins anyone but
+  // themselves (use My account for that).
+  const canResetFor = (u) => u.id !== currentUser.uid && (canManage || normalizeRole(u.role) === 'client');
+
+  const handleCreate = async (values) => {
     setSaving(true);
     try {
-      await createUserWithRole(values, currentUser.email);
-      showNotice(`Created ${values.email}.`);
+      await createUserWithRole(values, me.email);
+      toast(`Created ${values.email}. Share the temporary password with them privately.`);
       setFormOpen(false);
     } finally {
       setSaving(false);
@@ -30,100 +77,130 @@ export default function UserManagement() {
   };
 
   const handleToggleConfirm = async () => {
-    await setUserActive(toggleTarget.id, !(toggleTarget.active !== false));
-    showNotice(`${toggleTarget.active !== false ? 'Deactivated' : 'Reactivated'} ${toggleTarget.email}.`);
+    const t = toggleTarget;
     setToggleTarget(null);
+    const activating = t.active === false;
+    const res = await setUserActive(t.id, activating, me.email);
+    toast(`${activating ? 'Reactivated' : 'Deactivated'} ${t.email}.${res.authUpdated ? '' : ' (Login lock applied in the portal; server-side lock unavailable.)'}`);
   };
 
-  const handlePasswordReset = async (user) => {
-    await sendPasswordReset(user.email);
-    showNotice(`Password reset email sent to ${user.email}.`);
+  const handleSaveAccess = async () => {
+    if (editTarget.role === 'client' && !editTarget.clientId) return toast('Choose a company for a client user.', 'error');
+    await updateUserAccess(editTarget.id, { role: editTarget.role, clientId: editTarget.clientId, name: editTarget.name }, me.email);
+    toast(`Updated access for ${editTarget.email}.`);
+    setEditTarget(null);
+  };
+
+  const emailReset = async () => {
+    setResetBusy(true);
+    try {
+      await sendPasswordReset(resetTarget.email);
+      toast(`Password reset link emailed to ${resetTarget.email}.`);
+      setResetTarget(null);
+    } catch {
+      toast('Could not send the reset email.', 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const tempReset = async () => {
+    setResetBusy(true);
+    try {
+      const pw = await setTemporaryPassword(resetTarget.id);
+      setTempPw(pw);
+    } catch (err) {
+      toast(`Temporary password unavailable: ${err.message} Use “Email reset link” instead.`, 'error');
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   return (
-    <div className="mx-auto flex max-w-[900px] flex-col gap-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="page">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900 dark:text-white">User management</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Create staff logins and control who has admin access.</p>
+          <h1 className="page-title">Users &amp; access</h1>
+          <p className="page-subtitle">{canManage ? 'Create staff logins, approve sign-ups and control what everyone can do.' : 'Help client users who are locked out by resetting their password.'}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setFormOpen(true)}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          + Create user
-        </button>
+        {canManage && (
+          <button type="button" onClick={() => setFormOpen(true)} className="btn btn-primary"><Icon name="plus" className="h-4 w-4" /> Create user</button>
+        )}
       </div>
 
-      {notice && (
-        <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-500/10 dark:text-green-400">
-          {notice}
-        </p>
+      {canManage && groups.pending.length > 0 && tab !== 'pending' && (
+        <button type="button" onClick={() => setTab('pending')} className="flex items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-left text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-500/20">
+          <Icon name="alert" className="h-5 w-5" />
+          {groups.pending.length} account(s) are waiting for a role. Review them.
+        </button>
       )}
 
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1">
+          {tabs.map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-xl px-3.5 py-2 text-sm font-medium transition ${tab === k ? 'bg-ink-900 text-white dark:bg-white dark:text-ink-900' : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'}`}>
+              {l} <span className="opacity-60">({groups[k].length})</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative ml-auto w-full sm:w-72">
+          <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input type="search" className="input pl-9" placeholder="Search name, email, company…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+      </div>
+
       {loading ? (
-        <p className="text-sm text-slate-500 dark:text-slate-400">Loading users…</p>
+        <div className="card h-48 animate-pulse" />
+      ) : rows.length === 0 ? (
+        <EmptyState icon="users" title="No users here" body={tab === 'client' ? 'Share a company registration link (Companies page) so employees can sign up themselves.' : undefined} />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="card overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-sm">
+            <thead className="table-head">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Access Level</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">User</th>
+                <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3">Company</th>
+                <th className="px-4 py-3">Last sign-in</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => {
-                const isActive = u.active !== false;
+              {rows.map((u) => {
+                const r = normalizeRole(u.role);
                 const isSelf = u.id === currentUser.uid;
                 return (
-                  <tr key={u.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
-                    <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{u.name}</td>
-                    <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{u.email}</td>
+                  <tr key={u.id} className="table-row">
                     <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                          u.role === 'admin'
-                            ? 'bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-400'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {u.role === 'admin' ? 'Admin' : 'Standard'}
-                      </span>
+                      <div className="flex items-center gap-3">
+                        <Avatar name={u.name || u.email} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-slate-900 dark:text-white">{u.name}{isSelf && <span className="ml-1 text-xs text-slate-400">(you)</span>}</p>
+                          <p className="truncate text-xs text-slate-500">{u.email}</p>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                          isActive
-                            ? 'bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-400'
-                            : 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-400'
-                        }`}
-                      >
-                        {isActive ? 'Active' : 'Deactivated'}
-                      </span>
+                      <span className={`chip ring-1 ring-inset ${ROLE_CHIP[r]}`}>{roleDef(r).short}</span>
+                      {u.mustChangePassword && <span className="ml-1 chip bg-slate-100 text-[10px] text-slate-500 dark:bg-slate-800">temp password</span>}
                     </td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{r === 'client' ? clientName(u.clientId) : '—'}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500">{u.lastLoginAt ? timeAgo(u.lastLoginAt) : 'Never'}</td>
                     <td className="px-4 py-3">
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handlePasswordReset(u)}
-                          className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        >
-                          Reset password
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSelf}
-                          title={isSelf ? "You can't deactivate your own account" : undefined}
-                          onClick={() => setToggleTarget(u)}
-                          className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        >
-                          {isActive ? 'Deactivate' : 'Reactivate'}
-                        </button>
+                      <div className="flex justify-end gap-1.5">
+                        {canResetFor(u) && u.active !== false && (
+                          <button type="button" onClick={() => { setTempPw(''); setResetTarget(u); }} className="btn btn-secondary btn-sm"><Icon name="key" className="h-3.5 w-3.5" /> Reset password</button>
+                        )}
+                        {canManage && !isSelf && (
+                          <>
+                            <button type="button" onClick={() => setEditTarget({ ...u, role: r === 'pending' ? 'client' : r, clientId: u.clientId || '' })} className="btn btn-secondary btn-sm">
+                              {r === 'pending' ? 'Approve' : 'Edit access'}
+                            </button>
+                            <button type="button" onClick={() => setToggleTarget(u)} className={`btn btn-sm ${u.active === false ? 'btn-secondary' : 'btn-ghost text-red-600'}`}>
+                              {u.active === false ? 'Reactivate' : 'Deactivate'}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -134,20 +211,81 @@ export default function UserManagement() {
         </div>
       )}
 
-      {!loading && users.length === 0 && (
-        <p className="text-sm text-slate-500 dark:text-slate-400">No users yet.</p>
-      )}
+      <UserFormDialog open={formOpen} saving={saving} clients={clients.filter((c) => c.active !== false)} onSave={handleCreate} onClose={() => setFormOpen(false)} />
 
-      <UserFormDialog open={formOpen} saving={saving} onSave={handleSave} onClose={() => setFormOpen(false)} />
+      <Modal
+        open={!!editTarget}
+        size="lg"
+        title={editTarget ? `Access for ${editTarget.name || editTarget.email}` : ''}
+        subtitle="Changes apply immediately."
+        onClose={() => setEditTarget(null)}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setEditTarget(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" onClick={handleSaveAccess}>Save access</button>
+          </>
+        }
+      >
+        {editTarget && (
+          <div className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+              Display name
+              <input className="input" value={editTarget.name || ''} onChange={(e) => setEditTarget((t) => ({ ...t, name: e.target.value }))} />
+            </label>
+            <RolePicker value={editTarget.role} onChange={(role) => setEditTarget((t) => ({ ...t, role }))} />
+            {editTarget.role === 'client' && (
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+                Company
+                <select className="input" value={editTarget.clientId} onChange={(e) => setEditTarget((t) => ({ ...t, clientId: e.target.value }))}>
+                  <option value="">Select company…</option>
+                  {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!resetTarget}
+        title={resetTarget ? `Reset password — ${resetTarget.name || resetTarget.email}` : ''}
+        onClose={() => { setResetTarget(null); setTempPw(''); }}
+        footer={<button type="button" className="btn btn-secondary" onClick={() => { setResetTarget(null); setTempPw(''); }}>{tempPw ? 'Done' : 'Cancel'}</button>}
+      >
+        {resetTarget && !tempPw && (
+          <div className="flex flex-col gap-3">
+            <button type="button" disabled={resetBusy} onClick={emailReset} className="card flex items-start gap-3 p-4 text-left transition hover:shadow-md">
+              <Icon name="mail" className="mt-0.5 h-5 w-5 text-brand-600" />
+              <span>
+                <span className="block font-semibold text-slate-900 dark:text-white">Email a reset link</span>
+                <span className="block text-sm text-slate-500">Recommended. They receive a secure link at {resetTarget.email} and choose a new password themselves.</span>
+              </span>
+            </button>
+            <button type="button" disabled={resetBusy} onClick={tempReset} className="card flex items-start gap-3 p-4 text-left transition hover:shadow-md">
+              <Icon name="key" className="mt-0.5 h-5 w-5 text-fuchsia-600" />
+              <span>
+                <span className="block font-semibold text-slate-900 dark:text-white">{resetBusy ? 'Working…' : 'Set a temporary password'}</span>
+                <span className="block text-sm text-slate-500">For when they can’t get to their email. You share it by phone/chat; they must change it at their next sign-in.</span>
+              </span>
+            </button>
+          </div>
+        )}
+        {tempPw && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-slate-600 dark:text-slate-300">Temporary password for <strong>{resetTarget?.email}</strong>. It is shown only once:</p>
+            <div className="flex gap-2">
+              <input readOnly className="input font-mono text-base tracking-wider" value={tempPw} onFocus={(e) => e.target.select()} />
+              <button type="button" className="btn btn-secondary" onClick={() => navigator.clipboard.writeText(tempPw).then(() => toast('Copied.'))}><Icon name="copy" className="h-4 w-4" /></button>
+            </div>
+            <p className="text-xs text-slate-500">Share it privately. Their old sessions have been signed out, and they will be asked to choose a new password straight away.</p>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={!!toggleTarget}
-        title={toggleTarget ? `${toggleTarget.active !== false ? 'Deactivate' : 'Reactivate'} ${toggleTarget.name}?` : ''}
-        body={
-          toggleTarget?.active !== false
-            ? "They'll be signed out immediately and can no longer log in until reactivated."
-            : 'They\'ll be able to log in again.'
-        }
+        title={toggleTarget ? `${toggleTarget.active !== false ? 'Deactivate' : 'Reactivate'} ${toggleTarget.name || toggleTarget.email}?` : ''}
+        body={toggleTarget?.active !== false ? 'They will be signed out immediately and cannot sign in until reactivated.' : 'They will be able to sign in again.'}
         confirmLabel={toggleTarget?.active !== false ? 'Deactivate' : 'Reactivate'}
         onConfirm={handleToggleConfirm}
         onCancel={() => setToggleTarget(null)}

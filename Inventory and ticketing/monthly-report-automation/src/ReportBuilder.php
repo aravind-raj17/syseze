@@ -36,6 +36,7 @@ class ReportBuilder
     private const TICKET_STATUS_COLORS = [
         'New' => ['DBEAFE', '1E40AF'],
         'Processing' => ['FFEB9C', '9C6500'],
+        'Awaiting Approval' => ['F5D0FE', '86198F'],
         'Pending' => ['FFE0CC', '9C4500'],
         'Solved' => ['C6EFCE', '006100'],
         'Closed' => ['E5E7EB', '4B5563'],
@@ -213,5 +214,153 @@ class ReportBuilder
         }
         $time = strtotime($timestampValue);
         return $time ? date('Y-m-d', $time) : '';
+    }
+
+    // ------------------------------------------------------------------
+    // Admin monthly ticket report (all companies, one workbook + summary)
+    // ------------------------------------------------------------------
+
+    /**
+     * Per-company ticket stats for [$start, $end):
+     *   submitted — created in the month
+     *   closed    — resolved/closed in the month
+     *   pending   — still open at the end of the month
+     *   awaitingApproval — currently waiting on a client approval
+     *   avgRating — mean star rating given in the month
+     *
+     * @return array{rows: array<int, array>, totals: array, monthTickets: array<int, array>}
+     */
+    public static function monthlyTicketStats(array $clients, array $tickets, int $start, int $end): array
+    {
+        $rows = [];
+        foreach ($clients as $c) {
+            if (($c['active'] ?? true) === false) {
+                continue;
+            }
+            $rows[$c['id']] = ['client' => (string) ($c['name'] ?? 'Unknown'), 'submitted' => 0, 'closed' => 0, 'pending' => 0, 'awaitingApproval' => 0, 'ratingSum' => 0, 'ratingCount' => 0];
+        }
+        $cutoff = min($end, time());
+        $monthTickets = [];
+        foreach ($tickets as $t) {
+            $cid = (string) ($t['clientId'] ?? '');
+            if (!isset($rows[$cid])) {
+                $rows[$cid] = ['client' => 'Unknown company', 'submitted' => 0, 'closed' => 0, 'pending' => 0, 'awaitingApproval' => 0, 'ratingSum' => 0, 'ratingCount' => 0];
+            }
+            $created = isset($t['createdAt']) ? (int) strtotime((string) $t['createdAt']) : 0;
+            $doneRaw = $t['closedAt'] ?? $t['solvedAt'] ?? null;
+            $done = $doneRaw ? (int) strtotime((string) $doneRaw) : 0;
+            if ($created >= $start && $created < $end) {
+                $rows[$cid]['submitted']++;
+                $monthTickets[] = $t + ['_clientName' => $rows[$cid]['client']];
+            }
+            if ($done && $done >= $start && $done < $end) {
+                $rows[$cid]['closed']++;
+            }
+            if ($created && $created < $cutoff && (!$done || $done >= $cutoff)) {
+                $rows[$cid]['pending']++;
+            }
+            if (($t['status'] ?? '') === 'Awaiting Approval') {
+                $rows[$cid]['awaitingApproval']++;
+            }
+            $rated = isset($t['feedbackAt']) ? (int) strtotime((string) $t['feedbackAt']) : 0;
+            if (!empty($t['rating']) && $rated >= $start && $rated < $end) {
+                $rows[$cid]['ratingSum'] += (int) $t['rating'];
+                $rows[$cid]['ratingCount']++;
+            }
+        }
+        $totals = ['submitted' => 0, 'closed' => 0, 'pending' => 0, 'awaitingApproval' => 0, 'ratingSum' => 0, 'ratingCount' => 0];
+        foreach ($rows as &$r) {
+            $r['avgRating'] = $r['ratingCount'] ? round($r['ratingSum'] / $r['ratingCount'], 2) : null;
+            foreach ($totals as $k => $_) {
+                $totals[$k] += $r[$k];
+            }
+        }
+        unset($r);
+        $totals['avgRating'] = $totals['ratingCount'] ? round($totals['ratingSum'] / $totals['ratingCount'], 2) : null;
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => [$b['submitted'], $a['client']] <=> [$a['submitted'], $b['client']]);
+        return ['rows' => $rows, 'totals' => $totals, 'monthTickets' => $monthTickets];
+    }
+
+    public function buildAdminTicketReport(array $stats, string $monthLabel): Spreadsheet
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Summary');
+        $sheet->setCellValue('A1', 'Monthly Ticket Report — ' . $monthLabel);
+        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(16);
+        $headers = ['Company', 'Submitted', 'Closed', 'Pending', 'Awaiting approval', 'Avg rating'];
+        foreach ($headers as $i => $h) {
+            $sheet->setCellValue($this->columnLetter($i) . '3', $h);
+        }
+        $this->styleHeaderRow($sheet, 'A3:F3');
+        $row = 4;
+        foreach (array_merge($stats['rows'], [['client' => 'TOTAL'] + $stats['totals']]) as $r) {
+            $vals = [self::sanitizeCell($r['client']), $r['submitted'], $r['closed'], $r['pending'], $r['awaitingApproval'], $r['avgRating'] ?? ''];
+            foreach ($vals as $i => $v) {
+                $sheet->setCellValue($this->columnLetter($i) . $row, $v);
+            }
+            if ($r['client'] === 'TOTAL') {
+                $sheet->getStyle("A{$row}:F{$row}")->getFont()->setBold(true);
+            }
+            $row++;
+        }
+        foreach (range(0, 5) as $i) {
+            $sheet->getColumnDimension($this->columnLetter($i))->setAutoSize(true);
+        }
+
+        $detail = $spreadsheet->createSheet();
+        $detail->setTitle('Tickets');
+        $rows = array_map(function ($t) {
+            return [
+                'ref' => 'TKT-' . strtoupper(substr((string) $t['id'], 0, 6)),
+                'client' => $t['_clientName'] ?? '',
+                'title' => $t['title'] ?? '',
+                'requester' => $t['requesterName'] ?? ($t['requester'] ?? ''),
+                'status' => $t['status'] ?? '',
+                'assignee' => $t['assignedToName'] ?? ($t['assignedTo'] ?? ''),
+                'created' => self::formatTimestamp($t['createdAt'] ?? null),
+                'resolved' => self::formatTimestamp($t['closedAt'] ?? $t['solvedAt'] ?? null),
+                'rating' => $t['rating'] ?? '',
+            ];
+        }, $stats['monthTickets']);
+        $this->writeTable($detail, ['Ref' => 'ref', 'Company' => 'client', 'Title' => 'title', 'Requester' => 'requester', 'Status' => 'status', 'Assigned to' => 'assignee', 'Created' => 'created', 'Resolved' => 'resolved', 'Rating' => 'rating'], $rows, 'status', self::TICKET_STATUS_COLORS);
+
+        $spreadsheet->setActiveSheetIndex(0);
+        return $spreadsheet;
+    }
+
+    public static function adminReportHtml(array $stats, string $monthLabel, string $portalUrl): string
+    {
+        $e = fn ($s) => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $t = $stats['totals'];
+        $cells = '';
+        foreach ($stats['rows'] as $r) {
+            $cells .= '<tr>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#0f172a">' . $e($r['client']) . '</td>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right">' . (int) $r['submitted'] . '</td>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;color:#047857">' . (int) $r['closed'] . '</td>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;color:' . ($r['pending'] ? '#b45309;font-weight:700' : '#334155') . '">' . (int) $r['pending'] . '</td>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right">' . (int) $r['awaitingApproval'] . '</td>'
+                . '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right">' . ($r['avgRating'] !== null ? $e($r['avgRating']) . ' ★' : '—') . '</td>'
+                . '</tr>';
+        }
+        $kpi = function ($label, $value, $color) use ($e) {
+            return '<td style="padding:12px;background:#f8fafc;border-radius:10px;text-align:center"><div style="font-size:24px;font-weight:700;color:' . $color . '">' . $e($value) . '</div><div style="font-size:12px;color:#64748b">' . $e($label) . '</div></td>';
+        };
+        return '<!doctype html><html><body style="margin:0;background:#f4f5fb;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">'
+            . '<table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px"><tr><td align="center">'
+            . '<table width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;background:#fff;border-radius:16px;overflow:hidden">'
+            . '<tr><td style="background:#151b45;background-image:linear-gradient(135deg,#111745,#2a1b66 60%,#7a1d55);padding:22px 28px;color:#fff;font-size:18px;font-weight:700">SysEze · Monthly Ticket Report<div style="font-size:13px;font-weight:400;color:#c7d2fe">' . $e($monthLabel) . '</div></td></tr>'
+            . '<tr><td style="padding:24px 28px">'
+            . '<table width="100%" cellspacing="8" cellpadding="0"><tr>'
+            . $kpi('Submitted', $t['submitted'], '#4f46e5') . $kpi('Closed', $t['closed'], '#047857') . $kpi('Pending', $t['pending'], '#b45309') . $kpi('Avg rating', $t['avgRating'] !== null ? $t['avgRating'] . ' ★' : '—', '#d97706')
+            . '</tr></table>'
+            . '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;font-size:14px;color:#334155;border-collapse:collapse">'
+            . '<tr style="background:#2B2560;color:#fff;font-size:12px;text-transform:uppercase;letter-spacing:.04em"><th align="left" style="padding:8px 10px">Company</th><th align="right" style="padding:8px 10px">Submitted</th><th align="right" style="padding:8px 10px">Closed</th><th align="right" style="padding:8px 10px">Pending</th><th align="right" style="padding:8px 10px">Approval</th><th align="right" style="padding:8px 10px">Rating</th></tr>'
+            . $cells . '</table>'
+            . '<p style="font-size:13px;color:#64748b;margin-top:18px">"Pending" = still open at the end of the month. The attached workbook lists every ticket submitted in ' . $e($monthLabel) . '.</p>'
+            . '<a href="' . $e($portalUrl) . '/reports" style="display:inline-block;margin-top:8px;background:#4f46e5;color:#fff;text-decoration:none;font-weight:600;padding:11px 20px;border-radius:10px">Open reports</a>'
+            . '</td></tr></table></td></tr></table></body></html>';
     }
 }

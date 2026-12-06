@@ -2,20 +2,28 @@ import { useEffect, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 
-// Dashboard-wide aggregation needs every asset across every client. Fine at
-// this tool's scale (an internal MSP tracker, not a multi-tenant SaaS) —
-// well within the Firestore free-tier read budget.
-export function useAllAssets() {
+// Dashboard-wide aggregation needs every asset across every client. Pass
+// enabled=false for roles without inventory access (the rules would deny it).
+export function useAllAssets(enabled = true) {
   const [assets, setAssets] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, 'assets'), (snap) => {
-      setAssets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    if (!enabled) {
+      setAssets([]);
       setLoading(false);
-    });
+      return undefined;
+    }
+    const unsubscribe = onSnapshot(
+      collection(db, 'assets'),
+      (snap) => {
+        setAssets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setLoading(false);
+      },
+      () => setLoading(false),
+    );
     return unsubscribe;
-  }, []);
+  }, [enabled]);
 
   return { assets, loading };
 }

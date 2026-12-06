@@ -1,0 +1,24 @@
+# API front controller only. Library code and anything that isn't index.php
+# is never served directly.
+Options -Indexes
+
+# Some PHP (CGI/FastCGI) setups drop the Authorization header — pass it on.
+CGIPassAuth On
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+<IfModule mod_authz_core.c>
+  <FilesMatch "^(?!index\.php$).*">
+    Require all denied
+  </FilesMatch>
+</IfModule>
+<IfModule mod_headers.c>
+  Header always set Cache-Control "no-store"
+  Header always set X-Content-Type-Options "nosniff"
+</IfModule>

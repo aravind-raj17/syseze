@@ -35,4 +35,7 @@ export const EMPTY_CLIENT_FORM = {
   contactPerson: '',
   contactEmail: '',
   address: '',
+  defaultAssigneeEmail: '',
+  approverName: '',
+  approverEmail: '',
 };

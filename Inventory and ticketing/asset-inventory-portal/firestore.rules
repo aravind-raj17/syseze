@@ -1,86 +1,230 @@
 rules_version = '2';
+
+// SysEze IT Service Portal — Firestore security rules.
+//
+// Roles (users/{uid}.role):
+//   admin     full access
+//   agent     IT technician: tickets, approvals, inventory, daily tasks
+//   standard  legacy name for agent (pre-RBAC accounts)
+//   helpdesk  tickets + approvals + daily tasks only (no inventory)
+//   client    a client company's employee: only their own tickets
+//   pending   signed up but not yet given access: nothing
+//
+// A user with active == false is denied everything except reading their
+// own profile (so the app can show "your account was deactivated").
+// Default: anything not matched below is denied.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isSignedIn() {
-      return request.auth != null;
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function myPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(myPath()); }
+    function me() { return get(myPath()).data; }
+    function roleIn(roles) { return hasProfile() && me().get('role', '') in roles && me().get('active', true) != false; }
+
+    function isAdmin() { return roleIn(['admin']); }
+    function isStaff() { return roleIn(['admin', 'agent', 'standard', 'helpdesk']); }
+    function canInventory() { return roleIn(['admin', 'agent', 'standard']); }
+    function isClientUser() { return roleIn(['client']); }
+    function myClientId() { return me().get('clientId', ''); }
+    function myEmail() { return request.auth.token.email; }
+    function changedKeys() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // ---------- users ----------
+    // Nobody can grant themselves staff/admin. A self-created profile is
+    // either 'pending' (no access) or a 'client' backed by a valid, active
+    // company registration link whose company matches.
+    function regLink(token) { return /databases/$(database)/documents/registrationLinks/$(token); }
+
+    function validSelfProfile() {
+      let d = request.resource.data;
+      return d.email == myEmail()
+        && d.active == true
+        && (
+          (d.role == 'pending'
+            && d.keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt', 'createdBy']))
+          || (d.role == 'client'
+            && d.keys().hasOnly(['name', 'email', 'phone', 'role', 'clientId', 'registrationToken', 'active', 'mustChangePassword', 'createdAt', 'createdBy'])
+            && d.mustChangePassword == false
+            && d.registrationToken is string
+            && exists(regLink(d.registrationToken))
+            && get(regLink(d.registrationToken)).data.active == true
+            && get(regLink(d.registrationToken)).data.clientId == d.clientId)
+        );
     }
 
-    function isAdmin() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    function selfUpdateOk() {
+      return changedKeys().hasOnly(['name', 'phone', 'lastLoginAt', 'mustChangePassword', 'passwordChangedAt'])
+        && (!changedKeys().hasAny(['mustChangePassword']) || request.resource.data.mustChangePassword == false)
+        && (!changedKeys().hasAny(['name']) || (request.resource.data.name is string && request.resource.data.name.size() <= 120))
+        && me().get('active', true) != false;
     }
 
-    // Bootstrap: a signed-in user may create ONLY their own users/{uid} doc,
-    // and only if it doesn't already exist yet — this is what lets the very
-    // first login (or any account an admin didn't pre-provision) self-heal
-    // into a role doc instead of a permanent dead end. After that initial
-    // create, only an admin can change anyone's role.
     match /users/{userId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && (
-        isAdmin() ||
-        (request.auth.uid == userId && !exists(/databases/$(database)/documents/users/$(userId)))
-      );
+      allow get: if signedIn() && (request.auth.uid == userId || isStaff());
+      allow list: if isStaff();
+      allow create: if isAdmin() || (signedIn() && request.auth.uid == userId && validSelfProfile());
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == userId && selfUpdateOk());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- settings ----------
+    // Ticket routing defaults; clients read it to auto-assign new tickets.
+    match /settings/{docId} {
+      allow read: if isStaff() || isClientUser();
+      allow write: if isAdmin();
+    }
+
+    // ---------- company registration links ----------
+    // The document id is the secret. Anyone holding a link can `get` that one
+    // document (to show "Join <company>"), but nobody except admins can list.
+    match /registrationLinks/{token} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.clientId is string && request.resource.data.active == true;
       allow update, delete: if isAdmin();
     }
 
-    // Clients are admin-managed; everyone signed in can view them.
+    // ---------- companies ----------
     match /clients/{clientId} {
-      allow read: if isSignedIn();
+      allow get: if isStaff() || (isClientUser() && myClientId() == clientId);
+      allow list: if isStaff();
       allow create, update, delete: if isAdmin();
     }
 
-    // Assets: any signed-in user can create/edit, but "deleting" here means
-    // retiring (status -> Retired) since the app never hard-deletes assets —
-    // only admins may make that transition. Native delete is blocked for
-    // everyone as a defensive backstop (the app never calls it).
+    // ---------- inventory (admin + technicians only) ----------
+    // "Deleting" an asset means retiring it (status -> Retired); only admins
+    // may make that transition. Same pattern for employees (status Delete).
     match /assets/{assetId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn() &&
+      allow read, create: if canInventory();
+      allow update: if canInventory() &&
         (isAdmin() || request.resource.data.status != 'Retired' || resource.data.status == 'Retired');
       allow delete: if isAdmin();
     }
 
-    // Employees: same pattern — "delete" is the status:"Delete" transition,
-    // admin-only; everything else stays open to any signed-in user.
     match /employees/{employeeId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn() &&
+      allow read, create: if canInventory();
+      allow update: if canInventory() &&
         (isAdmin() || request.resource.data.status != 'Delete' || resource.data.status == 'Delete');
       allow delete: if isAdmin();
     }
 
-    match /tickets/{ticketId} {
-      allow read, write: if isSignedIn();
-    }
-
-    // Comments: any signed-in user can read/post, but a comment's author
-    // must match their own verified email (no posting as someone else).
-    // Only the author or an admin can edit/delete a followup — and never a
-    // 'system' entry (the audit trail of field/status changes), which stays
-    // permanent for everyone including admins.
-    match /ticketComments/{commentId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.authorEmail == request.auth.token.email;
-      allow update, delete: if isSignedIn() && resource.data.type != 'system' &&
-        (isAdmin() || resource.data.authorEmail == request.auth.token.email);
-    }
-
+    // Append-only change history for assets/employees.
     match /activityLog/{logId} {
-      allow read, write: if isSignedIn();
+      allow read: if canInventory();
+      allow create: if canInventory() && request.resource.data.changedBy == myEmail();
+      allow update, delete: if false;
     }
 
-    // Daily tasks: standard users only ever see/touch their own entries;
-    // admins see and manage everyone's.
-    match /dailyTasks/{taskId} {
-      allow read: if isSignedIn() && (isAdmin() || resource.data.createdBy == request.auth.token.email);
-      allow create: if isSignedIn() && request.resource.data.createdBy == request.auth.token.email;
-      allow update: if isSignedIn() && (isAdmin() || resource.data.createdBy == request.auth.token.email);
+    // ---------- tickets ----------
+    function clientTicketCreateOk() {
+      let d = request.resource.data;
+      return d.requesterUid == request.auth.uid
+        && d.clientId == myClientId()
+        && d.requester == myEmail()
+        && d.createdBy == myEmail()
+        && d.status == 'New'
+        && d.rating == null
+        && d.approvalStatus == null
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 200
+        && d.description is string && d.description.size() <= 10000
+        && d.keys().hasOnly([
+          'title', 'clientId', 'assetId', 'type', 'category', 'description', 'status', 'urgency', 'impact',
+          'priority', 'location', 'source', 'requester', 'requesterName', 'requesterUid', 'observers',
+          'assignedTo', 'assignedToName', 'dueDate', 'createdBy', 'createdAt', 'updatedAt', 'solvedAt',
+          'closedAt', 'rating', 'feedback', 'approvalStatus'
+        ]);
+    }
+
+    // A requester may: touch updatedAt (when replying), rate a resolved
+    // ticket once (1-5 stars), or reopen a resolved/closed ticket.
+    function clientTicketUpdateOk() {
+      let d = request.resource.data;
+      return changedKeys().hasOnly(['updatedAt', 'rating', 'feedback', 'feedbackAt', 'status', 'solvedAt', 'closedAt'])
+        && (!changedKeys().hasAny(['rating', 'feedback', 'feedbackAt'])
+          || (resource.data.status in ['Solved', 'Closed']
+            && resource.data.get('rating', null) == null
+            && d.rating is int && d.rating >= 1 && d.rating <= 5
+            && d.feedback is string && d.feedback.size() <= 2000))
+        && (!changedKeys().hasAny(['status', 'solvedAt', 'closedAt'])
+          || (resource.data.status in ['Solved', 'Closed'] && d.status == 'Processing'));
+    }
+
+    match /tickets/{ticketId} {
+      allow get, list: if isStaff() || (isClientUser() && resource.data.requesterUid == request.auth.uid);
+      allow create: if (isStaff() && request.resource.data.createdBy == myEmail())
+        || (isClientUser() && clientTicketCreateOk());
+      allow update: if isStaff()
+        || (isClientUser() && resource.data.requesterUid == request.auth.uid && clientTicketUpdateOk());
       allow delete: if isAdmin();
+    }
+
+    // Replies, internal notes and the system audit trail. Clients only ever
+    // see public entries on their own tickets. Nobody can post as someone
+    // else, and 'system' entries can never be edited or deleted.
+    match /ticketComments/{commentId} {
+      allow get, list: if isStaff()
+        || (isClientUser() && resource.data.requesterUid == request.auth.uid && resource.data.visibility == 'public');
+      allow create: if request.resource.data.authorEmail == myEmail() && (
+        isStaff()
+        || (isClientUser()
+          && request.resource.data.requesterUid == request.auth.uid
+          && request.resource.data.visibility == 'public'
+          && request.resource.data.type in ['followup', 'system']
+          && request.resource.data.content is string && request.resource.data.content.size() <= 10000
+          && get(/databases/$(database)/documents/tickets/$(request.resource.data.ticketId)).data.requesterUid == request.auth.uid)
+      );
+      allow update: if resource.data.type != 'system' && (
+        isAdmin()
+        || ((isStaff() || isClientUser()) && resource.data.authorEmail == myEmail() && changedKeys().hasOnly(['content', 'editedAt']))
+      );
+      allow delete: if resource.data.type != 'system' && (
+        isAdmin() || ((isStaff() || isClientUser()) && resource.data.authorEmail == myEmail())
+      );
+    }
+
+    // ---------- approvals ----------
+    // approvals/{token}: the 48-hex-char id is the approver's one-time
+    // capability. Anyone with it can read that one request and record a
+    // single approve/reject decision before it expires; nothing else.
+    function publicDecisionOk() {
+      let d = request.resource.data;
+      return resource.data.status == 'pending'
+        && request.time < resource.data.expiresAt
+        && changedKeys().hasOnly(['status', 'decidedAt', 'decisionComment', 'decidedByName'])
+        && d.status in ['approved', 'rejected']
+        && d.decidedAt == request.time
+        && d.decisionComment is string && d.decisionComment.size() <= 1000
+        && d.decidedByName is string && d.decidedByName.size() <= 120;
+    }
+
+    match /approvals/{token} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedBy == myEmail();
+      allow update: if isStaff() || publicDecisionOk();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- daily tasks ----------
+    // Staff see/touch only their own entries; admins see everyone's.
+    match /dailyTasks/{taskId} {
+      allow read: if isAdmin() || (isStaff() && resource.data.createdBy == myEmail());
+      allow create: if isStaff() && request.resource.data.createdBy == myEmail();
+      allow update: if isAdmin() || (isStaff() && resource.data.createdBy == myEmail());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- security audit log ----------
+    // Append-only: role changes, deactivations, password resets.
+    match /auditLog/{entryId} {
+      allow read: if isAdmin();
+      allow create: if isStaff() && request.resource.data.actorEmail == myEmail();
+      allow update, delete: if false;
     }
   }
 }

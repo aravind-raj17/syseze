@@ -1,84 +1,89 @@
 import { useEffect, useState } from 'react';
+import { useStaffUsers } from '../hooks/useUsers';
+import Modal from './ui/Modal';
 
 export default function ClientFormDialog({ open, title, initialValues, saving, onSave, onClose }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState('');
+  const { staff } = useStaffUsers();
 
+  // Reset only when the dialog opens — the parent re-renders on every live
+  // Firestore update and would otherwise wipe what the user is typing.
   useEffect(() => {
     if (open) {
       setValues(initialValues);
       setError('');
     }
-  }, [open, initialValues]);
-
-  if (!open) return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const set = (field) => (e) => setValues((v) => ({ ...v, [field]: e.target.value }));
 
   const handleSave = () => {
-    if (!values.name.trim() || !values.code.trim()) {
-      setError('Client Name and Client Code are required.');
-      return;
-    }
-    onSave(values);
+    if (!values.name.trim() || !values.code.trim()) return setError('Company name and code are required.');
+    if (values.approverEmail && !/^\S+@\S+\.\S+$/.test(values.approverEmail.trim())) return setError('Approver email looks invalid.');
+    const person = staff.find((s) => s.email === values.defaultAssigneeEmail);
+    onSave({
+      ...values,
+      defaultAssigneeEmail: values.defaultAssigneeEmail || '',
+      defaultAssigneeName: person?.name || '',
+      approverEmail: (values.approverEmail || '').trim().toLowerCase(),
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="w-full max-w-[480px] rounded-xl bg-white p-6 shadow-lg dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h3>
-        <div className="mt-4 flex flex-col gap-4">
-          <Field label="Client Name *">
-            <input className="input" value={values.name} onChange={set('name')} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Client Code *">
-              <input className="input" placeholder="e.g. CMART" value={values.code} onChange={set('code')} />
-            </Field>
-            <Field label="Contact Person">
-              <input className="input" value={values.contactPerson} onChange={set('contactPerson')} />
-            </Field>
+    <Modal
+      open={open}
+      size="lg"
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn btn-secondary">Cancel</button>
+          <button type="button" onClick={handleSave} disabled={saving} className="btn btn-primary">{saving ? 'Saving…' : 'Save company'}</button>
+        </>
+      }
+    >
+      {values && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[2fr_1fr]">
+            <Field label="Company name *"><input className="input" value={values.name} onChange={set('name')} /></Field>
+            <Field label="Code *"><input className="input" placeholder="e.g. CMAT" value={values.code} onChange={set('code')} /></Field>
           </div>
-          <Field label="Contact Email">
-            <input type="email" className="input" value={values.contactEmail} onChange={set('contactEmail')} />
-          </Field>
-          <Field label="Address">
-            <input className="input" value={values.address} onChange={set('address')} />
-          </Field>
-          {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Contact person"><input className="input" value={values.contactPerson} onChange={set('contactPerson')} /></Field>
+            <Field label="Contact email" hint="Receives the monthly asset & support report."><input type="email" className="input" value={values.contactEmail} onChange={set('contactEmail')} /></Field>
+          </div>
+          <Field label="Address"><input className="input" value={values.address} onChange={set('address')} /></Field>
+
+          <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">Ticket routing &amp; approvals</p>
+            <div className="mt-3 flex flex-col gap-3">
+              <Field label="Technician for this company" hint="New tickets from this company are assigned here. Leave on default to use the global setting.">
+                <select className="input" value={values.defaultAssigneeEmail || ''} onChange={set('defaultAssigneeEmail')}>
+                  <option value="">Use the default technician (Settings)</option>
+                  {staff.map((s) => <option key={s.id} value={s.email}>{s.name} ({s.email})</option>)}
+                </select>
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Approver name" hint="Who signs off on costs (e.g. office manager)."><input className="input" value={values.approverName || ''} onChange={set('approverName')} /></Field>
+                <Field label="Approver email"><input type="email" className="input" value={values.approverEmail || ''} onChange={set('approverEmail')} /></Field>
+              </div>
+            </div>
+          </div>
+          {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
         </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-          >
-            Save client
-          </button>
-        </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 }
 
-function Field({ label, children }) {
+function Field({ label, hint, children }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
       {label}
       {children}
+      {hint && <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{hint}</span>}
     </label>
   );
 }

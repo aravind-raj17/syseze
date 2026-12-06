@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   orderBy,
   query,
@@ -11,84 +12,172 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { computePriority } from '../ticketConstants';
+import { computePriority, statusLabel } from '../ticketConstants';
+import { notify } from './api';
+import { getTicketSettings, resolveAutoAssignee } from './settings';
 
 // --- Tickets -------------------------------------------------------------
 
-export function subscribeTickets(onData) {
-  const q = query(collection(db, 'tickets'), orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snap) => {
-    onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+// Staff see every ticket; client users can only query their own (the rules
+// reject any client query that isn't constrained to requesterUid == uid).
+export function subscribeTickets(onData, { clientUid } = {}, onError) {
+  const q = clientUid
+    ? query(collection(db, 'tickets'), where('requesterUid', '==', clientUid))
+    : query(collection(db, 'tickets'), orderBy('createdAt', 'desc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (clientUid) rows.sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
+      onData(rows);
+    },
+    (err) => onError?.(err),
+  );
 }
 
-export function subscribeTicket(ticketId, onData) {
-  return onSnapshot(doc(db, 'tickets', ticketId), (snap) => {
-    onData(snap.exists() ? { id: snap.id, ...snap.data() } : null);
-  });
+export function subscribeTicket(ticketId, onData, onError) {
+  return onSnapshot(
+    doc(db, 'tickets', ticketId),
+    (snap) => onData(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    (err) => onError?.(err),
+  );
 }
 
-export async function createTicket(values, createdBy) {
+// `actor` = the signed-in user doc ({ id, email, name, role }).
+// `requester` (optional, staff only) = the client user the ticket is raised
+// on behalf of, so it shows up in *their* portal too.
+export async function createTicket(values, actor, { requester, client } = {}) {
   const priority = computePriority(values.urgency, values.impact);
-  const observers = values.observers
+  const observers = (values.observers || '')
     .split(',')
-    .map((s) => s.trim())
+    .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
+  // Auto-assign: explicit choice → company default technician → global default.
+  let assignedTo = (values.assignedTo || '').trim();
+  let assignedToName = values.assignedToName || assignedTo;
+  if (!assignedTo) {
+    let clientDoc = client;
+    if (!clientDoc && values.clientId) {
+      try {
+        const snap = await getDoc(doc(db, 'clients', values.clientId));
+        clientDoc = snap.exists() ? snap.data() : null;
+      } catch {
+        clientDoc = null;
+      }
+    }
+    const auto = resolveAutoAssignee(clientDoc, await getTicketSettings());
+    assignedTo = auto.email;
+    assignedToName = auto.name;
+  }
+
+  const req = requester || actor;
   const ref_ = await addDoc(collection(db, 'tickets'), {
-    title: values.title,
+    title: values.title.trim(),
     clientId: values.clientId,
     assetId: values.assetId || null,
     type: values.type,
     category: values.category,
-    description: values.description,
+    description: values.description.trim(),
     status: 'New',
     urgency: values.urgency,
     impact: values.impact,
     priority,
-    location: values.location,
-    source: values.source,
-    requester: createdBy,
+    location: (values.location || '').trim(),
+    source: values.source || 'Portal',
+    requester: req.email,
+    requesterName: req.name || req.email,
+    requesterUid: req.id || req.uid || null,
     observers,
-    assignedTo: values.assignedTo || '',
+    assignedTo,
+    assignedToName,
     dueDate: values.dueDate || null,
-    createdBy,
+    createdBy: actor.email,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     solvedAt: null,
     closedAt: null,
+    rating: null,
+    feedback: '',
+    approvalStatus: null,
   });
+  notify('ticket_created', { ticketId: ref_.id });
   return ref_.id;
 }
 
-// Applies the same patch (status, assignedTo, etc.) to several tickets at
+// Applies the same patch (status, assignee, etc.) to several tickets at
 // once — the ticket list's bulk-action toolbar.
-export async function bulkUpdateTickets(ticketIds, patch, changedBy) {
-  for (const ticketId of ticketIds) {
+export async function bulkUpdateTickets(tickets, patch, changedBy) {
+  for (const ticket of tickets) {
     if ('status' in patch) {
-      await updateTicketStatus(ticketId, patch.status, changedBy);
+      await updateTicketStatus(ticket, patch.status, changedBy);
+    } else if ('assignedTo' in patch) {
+      await assignTicket(ticket, { email: patch.assignedTo, name: patch.assignedToName }, changedBy);
     } else {
-      await updateTicketFields(ticketId, patch, changedBy);
+      await updateTicketFields(ticket.id, patch, changedBy);
     }
   }
 }
 
-// `changes` should already include a recomputed `priority` if urgency or
-// impact changed — the caller has the full current ticket state, this
-// function doesn't, so it just applies whatever patch it's given.
-export async function updateTicketFields(ticketId, changes, changedBy) {
-  await updateDoc(doc(db, 'tickets', ticketId), { ...changes, updatedAt: serverTimestamp() });
-  await addComment(ticketId, {
-    type: 'system',
-    content: `Ticket updated by ${changedBy}.`,
-    authorEmail: changedBy,
-  });
+const FIELD_LABELS = {
+  category: 'Category',
+  urgency: 'Urgency',
+  impact: 'Impact',
+  priority: 'Priority',
+  location: 'Location',
+  dueDate: 'Due date',
+  source: 'Source',
+  observers: 'Watchers',
+  type: 'Type',
+  title: 'Title',
+};
+
+function describeChanges(changes) {
+  return Object.entries(changes)
+    .filter(([k]) => FIELD_LABELS[k])
+    .map(([k, v]) => `${FIELD_LABELS[k]} → ${Array.isArray(v) ? v.join(', ') || '—' : v || '—'}`)
+    .join('; ');
 }
 
-export async function updateTicketStatus(ticketId, newStatus, changedBy) {
+// `changes` should already include a recomputed `priority` if urgency or
+// impact changed — the caller has the full current ticket state.
+export async function updateTicketFields(ticketId, changes, changedBy, { silent = false } = {}) {
+  await updateDoc(doc(db, 'tickets', ticketId), { ...changes, updatedAt: serverTimestamp() });
+  if (silent) return;
+  const summary = describeChanges(changes);
+  await addComment(ticketId, {
+    type: 'system',
+    content: summary ? `${summary} (by ${changedBy})` : `Ticket updated by ${changedBy}.`,
+    authorEmail: changedBy,
+    visibility: 'internal',
+  }, { touch: false });
+}
+
+export async function assignTicket(ticket, assignee, changedBy) {
+  const email = (assignee?.email || '').trim();
+  await updateDoc(doc(db, 'tickets', ticket.id), {
+    assignedTo: email,
+    assignedToName: assignee?.name || email,
+    updatedAt: serverTimestamp(),
+  });
+  await addComment(ticket.id, {
+    type: 'system',
+    content: email ? `Assigned to ${assignee?.name || email} by ${changedBy}.` : `Unassigned by ${changedBy}.`,
+    authorEmail: changedBy,
+    visibility: 'internal',
+    requesterUid: ticket.requesterUid,
+  }, { touch: false });
+  if (email && email !== ticket.assignedTo) notify('ticket_assigned', { ticketId: ticket.id });
+}
+
+export async function updateTicketStatus(ticket, newStatus, changedBy, { note } = {}) {
+  const ticketId = typeof ticket === 'string' ? ticket : ticket.id;
   const patch = { status: newStatus, updatedAt: serverTimestamp() };
   if (newStatus === 'Solved') patch.solvedAt = serverTimestamp();
-  if (newStatus === 'Closed') patch.closedAt = serverTimestamp();
+  if (newStatus === 'Closed') {
+    patch.closedAt = serverTimestamp();
+    if (!ticket?.solvedAt) patch.solvedAt = serverTimestamp();
+  }
   if (newStatus !== 'Solved' && newStatus !== 'Closed') {
     patch.solvedAt = null;
     patch.closedAt = null;
@@ -96,33 +185,88 @@ export async function updateTicketStatus(ticketId, newStatus, changedBy) {
   await updateDoc(doc(db, 'tickets', ticketId), patch);
   await addComment(ticketId, {
     type: 'system',
-    content: `Status changed to ${newStatus} by ${changedBy}.`,
+    content: `Status changed to ${statusLabel(newStatus)} by ${changedBy}.${note ? ` ${note}` : ''}`,
     authorEmail: changedBy,
+    visibility: 'public',
+    requesterUid: ticket?.requesterUid,
+  }, { touch: false });
+  if (newStatus === 'Solved' || newStatus === 'Closed') {
+    notify('ticket_closed', { ticketId });
+  } else if (newStatus === 'Processing' && ticket?.status && ticket.status !== 'New' && ticket.status !== 'Awaiting Approval' && ticket.status !== 'Pending') {
+    notify('ticket_reopened', { ticketId });
+  }
+}
+
+// Client "Not fixed? Reopen" — rules allow only Solved/Closed → Processing.
+export async function reopenTicket(ticket, actor, reason) {
+  await updateTicketStatus(ticket, 'Processing', actor.email, { note: 'Reopened by requester.' });
+  if (reason?.trim()) {
+    await addComment(ticket.id, {
+      type: 'followup',
+      content: reason.trim(),
+      authorEmail: actor.email,
+      authorName: actor.name,
+      visibility: 'public',
+      requesterUid: ticket.requesterUid,
+    });
+  }
+}
+
+export async function submitRating(ticket, rating, feedback) {
+  await updateDoc(doc(db, 'tickets', ticket.id), {
+    rating,
+    feedback: (feedback || '').trim().slice(0, 2000),
+    feedbackAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
+  notify('ticket_rated', { ticketId: ticket.id });
 }
 
 // --- Comments / timeline ---------------------------------------------------
 
-export function subscribeTicketComments(ticketId, onData) {
-  // Equality filter + orderBy on a different field needs a composite index
-  // in Firestore, so we sort client-side instead (same approach as assets).
-  const q = query(collection(db, 'ticketComments'), where('ticketId', '==', ticketId));
-  return onSnapshot(q, (snap) => {
-    const comments = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    comments.sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
-    onData(comments);
-  });
+// Client users may only see public entries on their own tickets, and the
+// query must say so explicitly for the rules to allow it.
+export function subscribeTicketComments(ticketId, onData, { clientUid } = {}) {
+  const base = [where('ticketId', '==', ticketId)];
+  if (clientUid) base.push(where('requesterUid', '==', clientUid), where('visibility', '==', 'public'));
+  const q = query(collection(db, 'ticketComments'), ...base);
+  return onSnapshot(
+    q,
+    (snap) => {
+      const comments = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      comments.sort((a, b) => (a.createdAt?.toMillis?.() ?? Date.now()) - (b.createdAt?.toMillis?.() ?? Date.now()));
+      onData(comments);
+    },
+    () => onData([]),
+  );
 }
 
-export async function addComment(ticketId, { type = 'followup', content, authorEmail }) {
-  await addDoc(collection(db, 'ticketComments'), {
+// `visibility`: 'public' (requester can see it) or 'internal' (staff only).
+export async function addComment(ticketId, { type = 'followup', content, authorEmail, authorName, visibility = 'public', requesterUid }, { touch = true } = {}) {
+  let reqUid = requesterUid;
+  if (reqUid === undefined) {
+    try {
+      const snap = await getDoc(doc(db, 'tickets', ticketId));
+      reqUid = snap.exists() ? snap.data().requesterUid || null : null;
+    } catch {
+      reqUid = null;
+    }
+  }
+  const ref_ = await addDoc(collection(db, 'ticketComments'), {
     ticketId,
     type,
     content,
     authorEmail,
+    authorName: authorName || authorEmail,
+    visibility,
+    requesterUid: reqUid || null,
     createdAt: serverTimestamp(),
   });
-  await updateDoc(doc(db, 'tickets', ticketId), { updatedAt: serverTimestamp() });
+  if (touch) {
+    await updateDoc(doc(db, 'tickets', ticketId), { updatedAt: serverTimestamp() }).catch(() => {});
+  }
+  if (type === 'followup') notify('comment_added', { ticketId, commentId: ref_.id });
+  return ref_.id;
 }
 
 // Author (or admin, per firestore.rules) only — 'system' audit entries are

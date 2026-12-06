@@ -1,295 +1,317 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTicket } from '../hooks/useTicket';
 import { useTicketComments } from '../hooks/useTicketComments';
 import { useClients } from '../hooks/useClients';
 import { useClientAssets } from '../hooks/useClientAssets';
+import { useUsers } from '../hooks/useUsers';
+import { useTicketApprovals } from '../hooks/useApprovals';
+import { useTicketSettings } from '../hooks/useTicketSettings';
 import { useAuth } from '../auth/AuthContext';
-import { addComment, updateComment, deleteComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
+import { addComment, assignTicket, deleteComment, updateComment, updateTicketFields, updateTicketStatus } from '../lib/tickets';
+import { syncTicketWithApproval } from '../lib/approvals';
+import { PERMISSIONS } from '../roleConstants';
 import {
-  TICKET_STATUSES,
-  TICKET_CATEGORIES,
-  REQUEST_SOURCES,
-  URGENCY_LEVELS,
+  APPROVAL_HINT_CATEGORIES,
   IMPACT_LEVELS,
+  REQUEST_SOURCES,
+  TICKET_CATEGORIES,
+  TICKET_STATUSES,
+  URGENCY_LEVELS,
   computePriority,
+  isOpenStatus,
+  isOverdue,
+  statusLabel,
+  ticketRef,
 } from '../ticketConstants';
 import TicketStatusBadge from '../components/TicketStatusBadge';
 import TicketPriorityBadge from '../components/TicketPriorityBadge';
-import TicketTimelineItem from '../components/TicketTimelineItem';
+import StatusStepper from '../components/tickets/StatusStepper';
+import Conversation, { fullDate } from '../components/tickets/Conversation';
+import ReplyBox from '../components/tickets/ReplyBox';
+import ApprovalPanel from '../components/tickets/ApprovalPanel';
+import StarRating from '../components/ui/StarRating';
+import Avatar from '../components/ui/Avatar';
+import Icon from '../components/ui/Icon';
+import { useToast } from '../components/ui/Toast';
+import { FullPageLoader } from '../auth/ProtectedRoute';
 
-function isOverdue(ticket) {
-  if (!ticket.dueDate || ['Solved', 'Closed'].includes(ticket.status)) return false;
-  return ticket.dueDate < new Date().toISOString().slice(0, 10);
-}
+const STAFF = ['admin', 'agent', 'helpdesk', 'standard'];
 
 export default function TicketDetail() {
   const { ticketId } = useParams();
   const navigate = useNavigate();
-  const { currentUser, isAdmin } = useAuth();
+  const toast = useToast();
+  const { me, isAdmin, can } = useAuth();
   const { ticket, loading } = useTicket(ticketId);
   const { comments } = useTicketComments(ticketId);
   const { clients } = useClients();
-  const { assets } = useClientAssets(ticket?.clientId);
+  const { users } = useUsers();
+  const { settings } = useTicketSettings();
+  const approvals = useTicketApprovals(ticketId);
+  const { assets } = useClientAssets(can(PERMISSIONS.INVENTORY) ? ticket?.clientId : null);
+  const [tab, setTab] = useState('conversation');
+  const [showActivity, setShowActivity] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const syncing = useRef(false);
 
-  const [reply, setReply] = useState('');
-  const [sending, setSending] = useState(false);
-  const [tab, setTab] = useState('comments');
+  const staff = useMemo(() => users.filter((u) => STAFF.includes(u.role) && u.active !== false), [users]);
 
-  if (loading) {
-    return <p className="p-6 text-sm text-slate-500 dark:text-slate-400">Loading ticket…</p>;
-  }
+  // Bring the ticket in line once an approver has decided.
+  useEffect(() => {
+    if (!ticket || syncing.current || approvals.length === 0) return;
+    syncing.current = true;
+    syncTicketWithApproval(ticket, approvals, me.email).finally(() => { syncing.current = false; });
+  }, [ticket, approvals, me.email]);
+
+  if (loading) return <FullPageLoader label="Loading ticket…" />;
   if (!ticket) {
-    return <p className="p-6 text-sm text-slate-500 dark:text-slate-400">Ticket not found.</p>;
+    return (
+      <div className="page items-center py-20 text-center">
+        <h1 className="text-xl font-semibold text-slate-900 dark:text-white">Ticket not found</h1>
+        <button type="button" className="btn btn-primary" onClick={() => navigate('/tickets')}>Back to tickets</button>
+      </div>
+    );
   }
 
   const client = clients.find((c) => c.id === ticket.clientId);
   const asset = assets.find((a) => a.id === ticket.assetId);
+  const requesterUser = users.find((u) => u.id === ticket.requesterUid);
   const overdue = isOverdue(ticket);
+  const open = isOpenStatus(ticket.status);
+  const mine = (ticket.assignedTo || '').toLowerCase() === me.email.toLowerCase();
 
-  const patchField = (field) => async (e) => {
-    await updateTicketFields(ticketId, { [field]: e.target.value }, currentUser.email);
-  };
-
-  const handleStatusChange = async (e) => {
-    await updateTicketStatus(ticketId, e.target.value, currentUser.email);
-  };
-
-  const handleUrgencyChange = async (e) => {
-    const urgency = e.target.value;
-    const priority = computePriority(urgency, ticket.impact);
-    await updateTicketFields(ticketId, { urgency, priority }, currentUser.email);
-  };
-
-  const handleImpactChange = async (e) => {
-    const impact = e.target.value;
-    const priority = computePriority(ticket.urgency, impact);
-    await updateTicketFields(ticketId, { impact, priority }, currentUser.email);
-  };
-
-  const handleAssignedToBlur = async (e) => {
-    if (e.target.value === ticket.assignedTo) return;
-    await updateTicketFields(ticketId, { assignedTo: e.target.value }, currentUser.email);
-  };
-
-  const handleLocationBlur = async (e) => {
-    if (e.target.value === ticket.location) return;
-    await updateTicketFields(ticketId, { location: e.target.value }, currentUser.email);
-  };
-
-  const handleDueDateBlur = async (e) => {
-    const value = e.target.value || null;
-    if (value === ticket.dueDate) return;
-    await updateTicketFields(ticketId, { dueDate: value }, currentUser.email);
-  };
-
-  const handleObserversBlur = async (e) => {
-    const observers = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
-    const current = (ticket.observers || []).join(', ');
-    if (e.target.value === current) return;
-    await updateTicketFields(ticketId, { observers }, currentUser.email);
-  };
-
-  const handleSendReply = async () => {
-    if (!reply.trim()) return;
-    setSending(true);
+  const run = async (fn, okMsg) => {
+    setBusy(true);
     try {
-      await addComment(ticketId, {
-        type: 'followup',
-        content: reply.trim(),
-        authorEmail: currentUser.email,
-      });
-      setReply('');
+      await fn();
+      if (okMsg) toast(okMsg);
+    } catch (err) {
+      console.error(err);
+      toast('That action failed. Please try again.', 'error');
     } finally {
-      setSending(false);
+      setBusy(false);
     }
   };
 
-  const followups = comments.filter((c) => c.type !== 'system');
+  const setStatus = (status) => run(() => updateTicketStatus(ticket, status, me.email), `Status set to ${statusLabel(status)}.`);
+  const assignTo = (email) => {
+    const person = staff.find((s) => s.email === email);
+    return run(() => assignTicket(ticket, { email, name: person?.name || email }, me.email), email ? `Assigned to ${person?.name || email}.` : 'Unassigned.');
+  };
+  const patch = (changes) => run(() => updateTicketFields(ticket.id, changes, me.email));
+
+  const followups = comments;
   const history = comments.filter((c) => c.type === 'system');
 
   return (
-    <div className="mx-auto flex max-w-[1300px] flex-col gap-4 p-6">
-      <div className="flex items-start gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/tickets')}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          ← Back
+    <div className="page">
+      <div className="flex flex-col gap-4">
+        <button type="button" onClick={() => navigate(-1)} className="inline-flex items-center gap-1 self-start text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
+          <Icon name="chevronLeft" className="h-4 w-4" /> Back
         </button>
-        <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">{ticket.title}</h1>
-            <TicketStatusBadge status={ticket.status} />
-            <TicketPriorityBadge priority={ticket.priority} />
-            {overdue && (
-              <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-700 dark:bg-red-500/15 dark:text-red-400">
-                Overdue
-              </span>
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">{ticketRef(ticket)}</span>
+              <TicketStatusBadge status={ticket.status} />
+              <TicketPriorityBadge priority={ticket.priority} />
+              {overdue && <span className="chip bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300">Overdue</span>}
+            </div>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">{ticket.title}</h1>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              {client?.name || 'Unknown company'} · {ticket.category} · opened {fullDate(ticket.createdAt)} via {ticket.source || 'Portal'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {!mine && open && (
+              <button type="button" disabled={busy} className="btn btn-secondary" onClick={() => assignTo(me.email)}>
+                <Icon name="user" className="h-4 w-4" /> Assign to me
+              </button>
+            )}
+            {ticket.status === 'New' && (
+              <button type="button" disabled={busy} className="btn btn-primary" onClick={() => setStatus('Processing')}>
+                <Icon name="arrowRight" className="h-4 w-4" /> Start work
+              </button>
+            )}
+            {open && ticket.status !== 'Pending' && ticket.status !== 'New' && (
+              <button type="button" disabled={busy} className="btn btn-secondary" onClick={() => setStatus('Pending')}>
+                <Icon name="clock" className="h-4 w-4" /> Waiting on user
+              </button>
+            )}
+            {open && (
+              <button type="button" disabled={busy} className="btn btn-success" onClick={() => setStatus('Solved')}>
+                <Icon name="check" className="h-4 w-4" /> Resolve
+              </button>
+            )}
+            {ticket.status === 'Solved' && (
+              <button type="button" disabled={busy} className="btn btn-primary" onClick={() => setStatus('Closed')}>
+                <Icon name="lock" className="h-4 w-4" /> Close ticket
+              </button>
+            )}
+            {!open && (
+              <button type="button" disabled={busy} className="btn btn-secondary" onClick={() => setStatus('Processing')}>
+                <Icon name="refresh" className="h-4 w-4" /> Reopen
+              </button>
             )}
           </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400">{client?.name} · {ticket.category}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="flex flex-col gap-3">
-          <div className="flex gap-1 border-b border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setTab('comments')}
-              className={`px-3 py-2 text-sm font-medium ${tab === 'comments' ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'}`}
-            >
-              Comments
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('history')}
-              className={`px-3 py-2 text-sm font-medium ${tab === 'history' ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'}`}
-            >
-              History ({history.length})
-            </button>
+      <div className="card p-5"><StatusStepper ticket={ticket} /></div>
+
+      {ticket.status === 'Solved' && (
+        <p className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
+          <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" />
+          The requester has been emailed a 5-star feedback request. Close the ticket once you have confirmed everything works.
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex gap-1">
+              {[['conversation', 'Conversation'], ['history', `History (${history.length})`]].map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition ${tab === k ? 'border-brand-600 text-brand-700 dark:text-brand-300' : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            {tab === 'conversation' && (
+              <label className="flex items-center gap-2 pb-2 text-xs text-slate-500">
+                <input type="checkbox" checked={showActivity} onChange={(e) => setShowActivity(e.target.checked)} className="accent-brand-600" />
+                Show activity
+              </label>
+            )}
           </div>
 
-          {tab === 'comments' ? (
+          {tab === 'conversation' ? (
             <>
-              <TicketTimelineItem type="description" author={ticket.requester} createdAt={ticket.createdAt} content={ticket.description} />
-              {followups.map((c) => (
-                <TicketTimelineItem
-                  key={c.id}
-                  type="followup"
-                  author={c.authorEmail}
-                  createdAt={c.createdAt}
-                  editedAt={c.editedAt}
-                  content={c.content}
-                  canEdit={c.authorEmail === currentUser.email}
-                  canDelete={c.authorEmail === currentUser.email || isAdmin}
-                  onEdit={(newContent) => updateComment(c.id, newContent)}
-                  onDelete={() => deleteComment(c.id)}
+              <div className="card p-5 sm:p-6">
+                <Conversation
+                  ticket={ticket}
+                  comments={followups}
+                  meEmail={me.email}
+                  staffView
+                  isAdmin={isAdmin}
+                  showSystem={showActivity}
+                  onEdit={(id, text) => updateComment(id, text)}
+                  onDelete={(id) => deleteComment(id)}
                 />
-              ))}
-
-              <div className="mt-2 flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <textarea
-                  rows={3}
-                  className="input"
-                  placeholder="Write a reply…"
-                  value={reply}
-                  onChange={(e) => setReply(e.target.value)}
-                />
-                <button
-                  type="button"
-                  onClick={handleSendReply}
-                  disabled={sending}
-                  className="self-end rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-                >
-                  {sending ? 'Sending…' : 'Answer'}
-                </button>
               </div>
+              <ReplyBox
+                allowInternal
+                placeholder={`Reply to ${ticket.requesterName || ticket.requester}… (they will be emailed)`}
+                onSend={(text, visibility) =>
+                  addComment(ticket.id, { type: 'followup', content: text, authorEmail: me.email, authorName: me.name, visibility, requesterUid: ticket.requesterUid || null })
+                }
+              />
             </>
           ) : (
-            <div className="flex flex-col gap-2">
-              {history.length === 0 && <p className="text-sm text-slate-500 dark:text-slate-400">No changes recorded yet.</p>}
+            <div className="card divide-y divide-slate-100 dark:divide-slate-800">
+              {history.length === 0 && <p className="p-4 text-sm text-slate-500">No changes recorded yet.</p>}
               {history.map((c) => (
-                <div key={c.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                  {c.content}
-                  {c.createdAt?.toDate && <span className="ml-2 text-slate-400 dark:text-slate-500">· {c.createdAt.toDate().toLocaleString()}</span>}
+                <div key={c.id} className="flex items-start gap-3 px-4 py-3 text-sm">
+                  <Icon name="clock" className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                  <span className="flex-1 text-slate-700 dark:text-slate-300">{c.content}</span>
+                  <span className="text-xs whitespace-nowrap text-slate-400">{fullDate(c.createdAt)}</span>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        <div className="flex flex-col gap-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Ticket</h3>
-            <div className="flex flex-col items-stretch gap-3">
-              <div className="grid grid-cols-2 gap-3">
-                <SidebarField label="Client">
-                  <p className="truncate text-sm text-slate-700 dark:text-slate-200">{client?.name || '—'}</p>
-                </SidebarField>
-                <SidebarField label="Related asset">
-                  <p className="truncate text-sm text-slate-700 dark:text-slate-200">{asset ? asset.assetTag : '—'}</p>
-                </SidebarField>
+        <aside className="flex flex-col gap-4">
+          <div className="card flex flex-col gap-4 p-5">
+            <div className="flex items-center gap-3">
+              <Avatar name={ticket.requesterName || ticket.requester} size="lg" />
+              <div className="min-w-0">
+                <p className="field-label">Requester</p>
+                <p className="truncate font-semibold text-slate-900 dark:text-white">{ticket.requesterName || ticket.requester}</p>
+                <a href={`mailto:${ticket.requester}`} className="block truncate text-xs text-brand-600 hover:underline dark:text-brand-400">{ticket.requester}</a>
+                {requesterUser?.phone && <a href={`tel:${requesterUser.phone}`} className="block text-xs text-slate-500">{requesterUser.phone}</a>}
               </div>
+            </div>
+            <hr className="border-slate-100 dark:border-slate-800" />
+            <SidebarField label="Assigned to">
+              <select className="input" value={ticket.assignedTo || ''} disabled={busy} onChange={(e) => assignTo(e.target.value)}>
+                <option value="">— Unassigned —</option>
+                {staff.map((s) => <option key={s.id} value={s.email}>{s.name}</option>)}
+                {ticket.assignedTo && !staff.some((s) => s.email === ticket.assignedTo) && <option value={ticket.assignedTo}>{ticket.assignedToName || ticket.assignedTo}</option>}
+              </select>
+            </SidebarField>
+            <SidebarField label="Status">
+              <select className="input" value={ticket.status} disabled={busy} onChange={(e) => setStatus(e.target.value)}>
+                {TICKET_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+              </select>
+            </SidebarField>
+          </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <SidebarField label="Type">
-                  <p className="text-sm text-slate-700 dark:text-slate-200">{ticket.type}</p>
-                </SidebarField>
-                <SidebarField label="Category">
-                  <select className="input" defaultValue={ticket.category} onChange={patchField('category')}>
-                    {TICKET_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </SidebarField>
-              </div>
+          <ApprovalPanel
+            ticket={ticket}
+            approvals={approvals}
+            client={client}
+            settings={settings}
+            highlight={APPROVAL_HINT_CATEGORIES.includes(ticket.category)}
+          />
 
-              <hr className="border-slate-100 dark:border-slate-800" />
+          {ticket.rating ? (
+            <div className="card flex flex-col gap-2 p-5">
+              <p className="field-label">Customer rating</p>
+              <StarRating value={ticket.rating} readOnly size="h-5 w-5" />
+              {ticket.feedback && <p className="text-sm text-slate-600 italic dark:text-slate-300">&ldquo;{ticket.feedback}&rdquo;</p>}
+            </div>
+          ) : null}
 
-              <SidebarField label="Status">
-                <select className="input" value={ticket.status} onChange={handleStatusChange}>
-                  {TICKET_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+          <div className="card flex flex-col gap-3 p-5">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">Details</p>
+            <div className="grid grid-cols-2 gap-3">
+              <SidebarField label="Type"><p className="text-sm text-slate-700 dark:text-slate-200">{ticket.type}</p></SidebarField>
+              <SidebarField label="Category">
+                <select className="input" value={ticket.category} onChange={(e) => patch({ category: e.target.value })}>
+                  {TICKET_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  {!TICKET_CATEGORIES.includes(ticket.category) && <option value={ticket.category}>{ticket.category}</option>}
                 </select>
               </SidebarField>
-
-              <div className="grid grid-cols-2 gap-3">
-                <SidebarField label="Urgency">
-                  <select className="input" value={ticket.urgency} onChange={handleUrgencyChange}>
-                    {URGENCY_LEVELS.map((u) => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </SidebarField>
-                <SidebarField label="Impact">
-                  <select className="input" value={ticket.impact} onChange={handleImpactChange}>
-                    {IMPACT_LEVELS.map((i) => <option key={i} value={i}>{i}</option>)}
-                  </select>
-                </SidebarField>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Priority</span>
-                <TicketPriorityBadge priority={ticket.priority} />
-              </div>
-
-              <hr className="border-slate-100 dark:border-slate-800" />
-
-              <div className="grid grid-cols-2 gap-3">
-                <SidebarField label="Location">
-                  <input className="input" defaultValue={ticket.location} onBlur={handleLocationBlur} />
-                </SidebarField>
-                <SidebarField label="Due date">
-                  <input type="date" className="input" defaultValue={ticket.dueDate || ''} onBlur={handleDueDateBlur} />
-                </SidebarField>
-              </div>
-
-              <SidebarField label="Request source">
-                <select className="input" defaultValue={ticket.source} onChange={patchField('source')}>
+              <SidebarField label="Urgency">
+                <select className="input" value={ticket.urgency} onChange={(e) => patch({ urgency: e.target.value, priority: computePriority(e.target.value, ticket.impact) })}>
+                  {URGENCY_LEVELS.map((u) => <option key={u} value={u}>{u}</option>)}
+                </select>
+              </SidebarField>
+              <SidebarField label="Impact">
+                <select className="input" value={ticket.impact} onChange={(e) => patch({ impact: e.target.value, priority: computePriority(ticket.urgency, e.target.value) })}>
+                  {IMPACT_LEVELS.map((i) => <option key={i} value={i}>{i}</option>)}
+                </select>
+              </SidebarField>
+              <SidebarField label="Location">
+                <input className="input" defaultValue={ticket.location} onBlur={(e) => e.target.value !== (ticket.location || '') && patch({ location: e.target.value })} />
+              </SidebarField>
+              <SidebarField label="Due date">
+                <input type="date" className="input" defaultValue={ticket.dueDate || ''} onBlur={(e) => (e.target.value || null) !== (ticket.dueDate || null) && patch({ dueDate: e.target.value || null })} />
+              </SidebarField>
+              <SidebarField label="Source">
+                <select className="input" value={ticket.source || 'Portal'} onChange={(e) => patch({ source: e.target.value })}>
                   {REQUEST_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </SidebarField>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Actors</h3>
-            <div className="flex flex-col gap-3">
-              <SidebarField label="Requester">
-                <p className="text-sm text-slate-700 dark:text-slate-200">{ticket.requester}</p>
-              </SidebarField>
-              <SidebarField label="Watchers">
-                <input
-                  className="input"
-                  placeholder="Comma-separated emails"
-                  defaultValue={(ticket.observers || []).join(', ')}
-                  onBlur={handleObserversBlur}
-                />
-              </SidebarField>
-              <SidebarField label="Assigned to">
-                <input className="input" placeholder="Staff email" defaultValue={ticket.assignedTo} onBlur={handleAssignedToBlur} />
+              <SidebarField label="Asset">
+                <p className="truncate pt-2 text-sm text-slate-700 dark:text-slate-200">{asset ? asset.assetTag : '—'}</p>
               </SidebarField>
             </div>
+            <SidebarField label="Watchers">
+              <input
+                className="input"
+                placeholder="Comma-separated emails"
+                defaultValue={(ticket.observers || []).join(', ')}
+                onBlur={(e) => {
+                  const observers = e.target.value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+                  if (observers.join(', ') !== (ticket.observers || []).join(', ')) patch({ observers });
+                }}
+              />
+            </SidebarField>
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );
@@ -298,7 +320,7 @@ export default function TicketDetail() {
 function SidebarField({ label, children }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">{label}</span>
+      <span className="field-label">{label}</span>
       {children}
     </div>
   );

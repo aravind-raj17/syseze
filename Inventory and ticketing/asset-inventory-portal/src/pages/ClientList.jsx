@@ -1,39 +1,54 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useClients } from '../hooks/useClients';
+import { useUsers } from '../hooks/useUsers';
+import { useTickets } from '../hooks/useTickets';
 import { createClient, updateClient, setClientActive } from '../lib/firestore';
 import { EMPTY_CLIENT_FORM } from '../constants';
 import { useAuth } from '../auth/AuthContext';
+import { PERMISSIONS } from '../roleConstants';
+import { isOpenStatus } from '../ticketConstants';
 import ClientFormDialog from '../components/ClientFormDialog';
+import RegistrationLinkDialog from '../components/RegistrationLinkDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Icon from '../components/ui/Icon';
+import EmptyState from '../components/ui/EmptyState';
+import { useToast } from '../components/ui/Toast';
 
 export default function ClientList() {
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const toast = useToast();
+  const { can } = useAuth();
+  const canManage = can(PERMISSIONS.CLIENTS_MANAGE);
   const { clients, loading } = useClients();
+  const { users } = useUsers();
+  const { tickets } = useTickets();
   const [formOpen, setFormOpen] = useState(false);
   const [editingClient, setEditingClient] = useState(null);
   const [toggleTarget, setToggleTarget] = useState(null);
+  const [linkClient, setLinkClient] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  const openNew = () => {
-    setEditingClient(null);
-    setFormOpen(true);
-  };
-  const openEdit = (client) => {
-    setEditingClient(client);
-    setFormOpen(true);
-  };
+  const stats = useMemo(() => {
+    const s = {};
+    clients.forEach((c) => { s[c.id] = { users: 0, open: 0 }; });
+    users.forEach((u) => { if (u.role === 'client' && s[u.clientId] && u.active !== false) s[u.clientId].users++; });
+    tickets.forEach((t) => { if (s[t.clientId] && isOpenStatus(t.status)) s[t.clientId].open++; });
+    return s;
+  }, [clients, users, tickets]);
+
+  const openNew = () => { setEditingClient(null); setFormOpen(true); };
+  const openEdit = (client) => { setEditingClient(client); setFormOpen(true); };
 
   const handleSave = async (values) => {
     setSaving(true);
     try {
-      if (editingClient) {
-        await updateClient(editingClient.id, values);
-      } else {
-        await createClient(values);
-      }
+      if (editingClient) await updateClient(editingClient.id, values);
+      else await createClient(values);
+      toast(editingClient ? 'Company updated.' : 'Company added. Create a registration link so its employees can sign up.');
       setFormOpen(false);
+    } catch {
+      toast('Could not save the company.', 'error');
     } finally {
       setSaving(false);
     }
@@ -45,142 +60,73 @@ export default function ClientList() {
   };
 
   return (
-    <div className="mx-auto flex max-w-[1000px] flex-col gap-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="page">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900 dark:text-white">Client management</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {isAdmin ? 'Add clients and keep their contact details current.' : 'View-only — ask an admin to add or edit clients.'}
-          </p>
+          <h1 className="page-title">Companies</h1>
+          <p className="page-subtitle">{canManage ? 'The organisations you support — their people, devices and ticket routing.' : 'View-only — ask an admin to add or edit companies.'}</p>
         </div>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={openNew}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            + Add client
-          </button>
-        )}
+        {canManage && <button type="button" onClick={openNew} className="btn btn-primary"><Icon name="plus" className="h-4 w-4" /> Add company</button>}
       </div>
 
       {loading ? (
-        <p className="text-sm text-slate-500 dark:text-slate-400">Loading clients…</p>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="card h-52 animate-pulse" />)}</div>
+      ) : clients.length === 0 ? (
+        <EmptyState icon="building" title="No companies yet" body="Add your first company to start tracking its assets and tickets." />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <tr>
-                <th className="px-4 py-3">Client</th>
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {clients.map((c) => (
-                <tr key={c.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
-                  <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/clients/${c.id}`)}
-                      className="font-medium text-slate-900 hover:text-blue-600 hover:underline dark:text-white dark:hover:text-blue-400"
-                    >
-                      {c.name}
-                    </button>
-                  </td>
-                  <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{c.code}</td>
-                  <td className="px-4 py-3 dark:text-slate-200">{c.contactPerson}</td>
-                  <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{c.contactEmail}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        c.active
-                          ? 'bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-400'
-                          : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {c.active ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/clients/${c.id}`)}
-                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        View assets
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/clients/${c.id}/employees`)}
-                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        View employees
-                      </button>
-                      {isAdmin && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(c)}
-                            className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setToggleTarget(c)}
-                            className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            {c.active ? 'Deactivate' : 'Reactivate'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {clients.map((c) => (
+            <div key={c.id} className={`card flex flex-col gap-4 p-5 ${c.active ? '' : 'opacity-70'}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-linear-to-br from-brand-500 to-accent-500 text-sm font-bold text-white shadow-sm">
+                    {(c.code || c.name || '?').slice(0, 3).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <button type="button" onClick={() => navigate(`/clients/${c.id}`)} className="block truncate text-left font-semibold text-slate-900 hover:text-brand-600 dark:text-white">{c.name}</button>
+                    <p className="truncate text-xs text-slate-500">{c.contactPerson || 'No contact'}{c.contactEmail ? ` · ${c.contactEmail}` : ''}</p>
+                  </div>
+                </div>
+                <span className={`chip ${c.active ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>{c.active ? 'Active' : 'Inactive'}</span>
+              </div>
 
-      {!loading && clients.length === 0 && (
-        <p className="text-sm text-slate-500 dark:text-slate-400">No clients yet — add your first one.</p>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-slate-50 py-2 dark:bg-slate-800/60"><p className="text-lg font-semibold text-slate-900 dark:text-white">{stats[c.id]?.open ?? 0}</p><p className="text-[11px] text-slate-500">Open tickets</p></div>
+                <div className="rounded-xl bg-slate-50 py-2 dark:bg-slate-800/60"><p className="text-lg font-semibold text-slate-900 dark:text-white">{stats[c.id]?.users ?? 0}</p><p className="text-[11px] text-slate-500">Portal users</p></div>
+                <div className="rounded-xl bg-slate-50 px-1 py-2 dark:bg-slate-800/60"><p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{c.defaultAssigneeName || 'Default'}</p><p className="text-[11px] text-slate-500">Technician</p></div>
+              </div>
+
+              <div className="mt-auto flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => navigate(`/clients/${c.id}`)} className="btn btn-secondary btn-sm"><Icon name="box" className="h-3.5 w-3.5" /> Assets</button>
+                <button type="button" onClick={() => navigate(`/clients/${c.id}/employees`)} className="btn btn-secondary btn-sm"><Icon name="users" className="h-3.5 w-3.5" /> Employees</button>
+                {canManage && (
+                  <>
+                    <button type="button" onClick={() => setLinkClient(c)} className="btn btn-secondary btn-sm"><Icon name="link" className="h-3.5 w-3.5" /> Invite link</button>
+                    <button type="button" onClick={() => openEdit(c)} className="btn btn-ghost btn-sm"><Icon name="edit" className="h-3.5 w-3.5" /> Edit</button>
+                    <button type="button" onClick={() => setToggleTarget(c)} className="btn btn-ghost btn-sm">{c.active ? 'Deactivate' : 'Reactivate'}</button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
       )}
 
       <ClientFormDialog
         open={formOpen}
-        title={editingClient ? 'Edit client' : 'Add client'}
-        initialValues={
-          editingClient
-            ? {
-                name: editingClient.name,
-                code: editingClient.code,
-                contactPerson: editingClient.contactPerson,
-                contactEmail: editingClient.contactEmail,
-                address: editingClient.address,
-              }
-            : EMPTY_CLIENT_FORM
-        }
+        title={editingClient ? 'Edit company' : 'Add company'}
+        initialValues={editingClient ? { ...EMPTY_CLIENT_FORM, ...Object.fromEntries(Object.keys(EMPTY_CLIENT_FORM).map((k) => [k, editingClient[k] ?? ''])) } : EMPTY_CLIENT_FORM}
         saving={saving}
         onSave={handleSave}
         onClose={() => setFormOpen(false)}
       />
 
+      <RegistrationLinkDialog client={linkClient} onClose={() => setLinkClient(null)} />
+
       <ConfirmDialog
         open={!!toggleTarget}
         title={toggleTarget ? (toggleTarget.active ? `Deactivate ${toggleTarget.name}?` : `Reactivate ${toggleTarget.name}?`) : ''}
-        body={
-          toggleTarget
-            ? toggleTarget.active
-              ? 'Their assets stay in the system, but the client will be hidden from active dashboards.'
-              : 'The client will reappear on active dashboards.'
-            : ''
-        }
+        body={toggleTarget ? (toggleTarget.active ? 'Their data stays in the system, but the company is hidden from active lists.' : 'The company will reappear in active lists.') : ''}
         confirmLabel={toggleTarget?.active ? 'Deactivate' : 'Reactivate'}
         onConfirm={handleToggleConfirm}
         onCancel={() => setToggleTarget(null)}

@@ -1,15 +1,20 @@
+import { statusLabel } from '../ticketConstants';
+
 const STYLES = {
-  New: 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400',
-  Processing: 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400',
-  Pending: 'bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400',
-  Solved: 'bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-400',
-  Closed: 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
+  New: ['bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-400/20', 'bg-sky-500'],
+  Processing: ['bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-400/20', 'bg-indigo-500'],
+  'Awaiting Approval': ['bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/20 dark:bg-fuchsia-500/10 dark:text-fuchsia-300 dark:ring-fuchsia-400/20', 'bg-fuchsia-500'],
+  Pending: ['bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/20', 'bg-amber-500'],
+  Solved: ['bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/20', 'bg-emerald-500'],
+  Closed: ['bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-700/50 dark:text-slate-300 dark:ring-slate-400/20', 'bg-slate-400'],
 };
 
 export default function TicketStatusBadge({ status }) {
+  const [cls, dot] = STYLES[status] || STYLES.New;
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STYLES[status] || STYLES.New}`}>
-      {status}
+    <span className={`chip ring-1 ring-inset ${cls}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+      {statusLabel(status)}
     </span>
   );
 }

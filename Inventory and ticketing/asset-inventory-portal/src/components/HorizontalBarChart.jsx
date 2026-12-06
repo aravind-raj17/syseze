@@ -6,7 +6,7 @@ export default function HorizontalBarChart({ title, rows }) {
   const max = Math.max(1, ...sorted.map((r) => r.value));
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+    <div className="card p-5">
       {title && <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>}
       <div className="flex flex-col gap-2.5">
         {sorted.map((r) => (

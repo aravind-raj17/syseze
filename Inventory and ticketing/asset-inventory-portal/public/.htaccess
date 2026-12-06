@@ -1,6 +1,6 @@
 # SPA routing: any path that isn't a real file/folder falls through to
-# index.html so React Router can handle it client-side (Firebase Hosting did
-# this via a rewrite rule; Apache needs it spelled out explicitly).
+# index.html so React Router can handle it client-side.
+Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
@@ -10,11 +10,27 @@
   RewriteRule . /index.html [L]
 </IfModule>
 
-# Cache headers, matching the Firebase Hosting config: index.html always
-# revalidates (so a redeploy shows up on next refresh, no stale page), while
-# content-hashed assets are cached hard since a new build always gets new
-# filenames.
+# Never serve dotfiles, source maps, or backup/config leftovers.
+<FilesMatch "(^\.|\.(map|bak|old|orig|swp|env|log|ini|sql|json)$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+</FilesMatch>
+
 <IfModule mod_headers.c>
+  # Browser security headers.
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  # Content Security Policy: only our own scripts; network access only to
+  # this site and Firebase (Auth + Firestore).
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com; frame-src https://asset-inventory-portal.firebaseapp.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+  # Cache: index.html always revalidates (deploys show up on next refresh);
+  # content-hashed assets are cached hard.
   <FilesMatch "^index\.html$">
     Header set Cache-Control "no-cache, max-age=0"
   </FilesMatch>
@@ -22,6 +38,3 @@
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
 </IfModule>
-
-# Vite's hashed asset filenames never collide across builds, so no explicit
-# ETag/If-Modified-Since handling is needed beyond the headers above.

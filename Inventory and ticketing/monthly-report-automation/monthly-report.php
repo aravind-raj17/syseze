@@ -72,7 +72,11 @@ try {
     $employeesByClient = $groupByClient($employees);
     $ticketsByClient = $groupByClient($tickets);
 
-    $monthLabel = date('F Y');
+    // The cron runs on the 1st, so the report covers the month that just
+    // ended (e.g. run on 1 Dec -> "November 2026").
+    $periodStart = strtotime('first day of last month 00:00:00');
+    $periodEnd = strtotime('first day of this month 00:00:00');
+    $monthLabel = date('F Y', $periodStart);
     $tmpDir = sys_get_temp_dir();
     $sent = 0;
     $skipped = 0;
@@ -99,7 +103,7 @@ try {
             );
 
             $safeName = preg_replace('/[^A-Za-z0-9_-]+/', '-', $clientName);
-            $fileName = "{$safeName}-Monthly-Report-" . date('Y-m') . '.xlsx';
+            $fileName = "{$safeName}-Monthly-Report-" . date('Y-m', $periodStart) . '.xlsx';
             $filePath = $tmpDir . '/' . uniqid('report-', true) . '.xlsx';
             (new Xlsx($spreadsheet))->save($filePath);
 
@@ -119,6 +123,34 @@ try {
             $logger->error("Failed for {$clientName}: {$e->getMessage()}");
             $failed++;
         }
+    }
+
+    // Admin summary: tickets submitted / closed / pending per company.
+    $adminEmail = trim((string) ($_ENV['ADMIN_REPORT_EMAIL'] ?? ''));
+    if ($adminEmail !== '') {
+        try {
+            $stats = ReportBuilder::monthlyTicketStats($clients, $tickets, $periodStart, $periodEnd);
+            $adminFile = $tmpDir . '/' . uniqid('admin-report-', true) . '.xlsx';
+            (new Xlsx($reportBuilder->buildAdminTicketReport($stats, $monthLabel)))->save($adminFile);
+            $portalUrl = rtrim((string) ($_ENV['PORTAL_URL'] ?? 'https://assets.syseze.com'), '/');
+            foreach (array_filter(array_map('trim', explode(',', $adminEmail))) as $to) {
+                $mailer->sendReport(
+                    $to,
+                    'Admin',
+                    "Monthly Ticket Report — {$monthLabel} — {$stats['totals']['submitted']} submitted, {$stats['totals']['pending']} pending",
+                    ReportBuilder::adminReportHtml($stats, $monthLabel, $portalUrl),
+                    $adminFile,
+                    'Ticket-Report-' . date('Y-m', $periodStart) . '.xlsx',
+                );
+                $logger->info("Sent admin ticket report to {$to}.");
+            }
+            unlink($adminFile);
+        } catch (Throwable $e) {
+            $logger->error('Admin ticket report failed: ' . $e->getMessage());
+            $failed++;
+        }
+    } else {
+        $logger->info('ADMIN_REPORT_EMAIL not set — admin ticket report skipped.');
     }
 
     $logger->info(sprintf('Run complete. Sent: %d, skipped: %d, failed: %d.', $sent, $skipped, $failed));
