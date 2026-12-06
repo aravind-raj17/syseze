@@ -247,6 +247,35 @@ $approvalFromToken = function (string $token) use ($fb): ?array {
     return null;
 };
 
+// The approver must be someone at the ticket's own company: an active client
+// user or company manager of that company, or the company's named approver.
+// Never the person who raised the ticket or the staff member asking. This is
+// checked before any link is issued and again when the decision arrives, so
+// staff can't route an approval to an address they control.
+$approverAllowed = function (array $a) use ($fb, $findUserByEmail): bool {
+    $email = strtolower(trim((string) ($a['approverEmail'] ?? '')));
+    $ticket = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
+    if ($email === '' || !$ticket) {
+        return false;
+    }
+    $clientId = (string) ($ticket['clientId'] ?? '');
+    if ($clientId === '' || (($a['clientId'] ?? '') !== '' && $a['clientId'] !== $clientId)) {
+        return false;
+    }
+    if ($email === strtolower((string) ($ticket['requester'] ?? '')) || $email === strtolower((string) ($a['requestedBy'] ?? ''))) {
+        return false;
+    }
+    $client = $fb->getDoc('clients', $clientId);
+    if ($client && $email === strtolower(trim((string) ($client['approverEmail'] ?? '')))) {
+        return true;
+    }
+    $u = $findUserByEmail($email);
+    return $u !== null
+        && in_array($u['role'] ?? '', COMPANY_ROLES, true)
+        && ($u['active'] ?? true) !== false
+        && ($u['clientId'] ?? '') === $clientId;
+};
+
 // Public: what the approver sees on /approve/<token>.
 if ($action === 'approval_view') {
     if (!RateLimit::hit('approval_view', $ip, 60, 600)) {
@@ -284,6 +313,9 @@ if ($action === 'approval_decide') {
     if (($a['status'] ?? '') !== 'pending' || tsSeconds($a['expiresAt'] ?? null) < time()) {
         fail('This request has already been decided, cancelled or has expired.', 409);
     }
+    if (!$approverAllowed($a)) {
+        fail('This approval link is no longer valid. Please contact the IT technician.', 409);
+    }
     $comment = mb_substr(trim((string) ($body['comment'] ?? '')), 0, 1000);
     if ($decision === 'rejected' && $comment === '') {
         fail('Please add a short reason.');
@@ -292,7 +324,11 @@ if ($action === 'approval_decide') {
         'status' => $decision,
         'decidedAt' => Firebase::now(),
         'decisionComment' => $comment,
-        'decidedByName' => mb_substr(trim((string) ($body['name'] ?? '')), 0, 120),
+        // Shown everywhere as the decider: the approver the link was sent
+        // to, not whatever name was typed on the page (kept separately).
+        'decidedByName' => (string) (($a['approverName'] ?? '') ?: ($a['approverEmail'] ?? '')),
+        'decidedByEmail' => strtolower((string) ($a['approverEmail'] ?? '')),
+        'decidedByTypedName' => mb_substr(trim((string) ($body['name'] ?? '')), 0, 120),
         'decidedIp' => $ip,
         'decidedUserAgent' => mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
         'notifiedAt' => Firebase::now(),
@@ -865,6 +901,9 @@ switch ($action) {
         if ($approverEmail === strtolower((string) ($tk['requester'] ?? '')) || $approverEmail === strtolower((string) ($a['requestedBy'] ?? ''))) {
             fail('The approver must be someone other than the person who raised the request.', 422);
         }
+        if (!$approverAllowed($a)) {
+            fail('The approver must be a user of this company (or its named approver). Choose them from the list.', 422);
+        }
         $url = $portal . '/approve/' . $approvalKey($id);
         $cost = approvalCost($a);
         $type = (string) (($a['requestType'] ?? '') ?: 'Approval');
@@ -1076,6 +1115,9 @@ switch ($action) {
         $a = preg_match('/^[a-f0-9]{48}$/', $id) ? $fb->getDoc('approvals', $id) : null;
         if (!$a || ($a['status'] ?? '') !== 'pending') {
             fail('This approval is no longer waiting for a decision.', 409);
+        }
+        if (!$approverAllowed($a)) {
+            fail('The approver must be a user of this company (or its named approver).', 422);
         }
         $url = $portal . '/approve/' . $approvalKey($id);
         $audit('approval.link_shared', $callerEmail, ['approvalId' => $id, 'ticketId' => $a['ticketId'] ?? '']);
