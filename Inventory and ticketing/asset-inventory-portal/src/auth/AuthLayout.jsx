@@ -1,6 +1,6 @@
 import Logo from '../components/Logo';
 import Icon from '../components/ui/Icon';
-import { SITE } from '../lib/sites';
+import { SITE, SITE_NAME } from '../lib/sites';
 import AssetsAuthLayout from './AssetsAuthLayout';
 
 const IS_ASSETS = SITE === 'assets';
@@ -13,7 +13,7 @@ const POINTS = [
 
 // Split-screen auth layout: brand story on the left (desktop), form card on
 // the right. Used by sign-in, registration, password and approval pages.
-export default function AuthLayout({ children, eyebrow = 'IT Service Portal' }) {
+export default function AuthLayout({ children, eyebrow = SITE_NAME }) {
   if (IS_ASSETS) return <AssetsAuthLayout>{children}</AssetsAuthLayout>;
   return (
     <div className="relative flex min-h-screen overflow-hidden">
