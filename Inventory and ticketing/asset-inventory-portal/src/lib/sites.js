@@ -1,21 +1,21 @@
 // One app, two subdomains:
-//   ticket.syseze.com     → service desk (tickets, approvals, client portal)
+//   tickets.syseze.com    → service desk (tickets, approvals, client portal)
 //   assets.syseze.com     → inventory (assets, employees)
 // Both share the same Firebase project, users and data. Shared admin pages
 // (companies, users, settings, reports, daily tasks) work on either.
 //
 // The split only switches on when the build sets VITE_SITE_SPLIT=true, so
-// assets.syseze.com keeps everything until ticket.syseze.com is live.
+// assets.syseze.com keeps everything until tickets.syseze.com is live.
 // Any other host (localhost, previews) always shows everything.
 
-export const TICKETING_ORIGIN = 'https://ticket.syseze.com';
+export const TICKETING_ORIGIN = 'https://tickets.syseze.com';
 export const ASSETS_ORIGIN = 'https://assets.syseze.com';
 
 const SPLIT = import.meta.env.VITE_SITE_SPLIT === 'true';
 const host = typeof window !== 'undefined' ? window.location.hostname : '';
 
 export const SITE = !SPLIT ? 'all'
-  : host.startsWith('ticket.') ? 'ticketing'
+  : host.startsWith('tickets.') ? 'ticketing'
   : host.startsWith('assets.') ? 'assets'
   : 'all';
 

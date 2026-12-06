@@ -1,6 +1,8 @@
 # SPA routing: any path that isn't a real file/folder falls through to
 # index.html so React Router can handle it client-side.
 Options -Indexes
+# Serve the app even if the host left a placeholder index.php/default.php here.
+DirectoryIndex index.html
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /

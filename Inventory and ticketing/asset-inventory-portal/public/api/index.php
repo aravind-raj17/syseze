@@ -78,7 +78,7 @@ if ($origin !== '') {
     $allowed = array_filter(array_map('trim', explode(',', (string) Config::env('ALLOWED_ORIGINS', ''))));
     $allowed[] = Config::portalUrl();
     $allowed[] = 'https://assets.syseze.com';
-    $allowed[] = 'https://ticket.syseze.com';
+    $allowed[] = 'https://tickets.syseze.com';
     $self = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
     $allowed[] = $self;
     if (!in_array(rtrim($origin, '/'), array_map(fn ($o) => rtrim($o, '/'), $allowed), true)) {
