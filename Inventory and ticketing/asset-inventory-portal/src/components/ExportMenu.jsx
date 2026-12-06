@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 // Generic export dropdown — pass the format options and their handlers,
 // so the same menu works for assets, employees, and cross-client reports.
-export default function ExportMenu({ label = 'Export ▾', disabled = false, options }) {
+export default function ExportMenu({ label = 'Export ▾', disabled = false, options, buttonClassName }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useRef(null);
@@ -32,7 +32,7 @@ export default function ExportMenu({ label = 'Export ▾', disabled = false, opt
         type="button"
         onClick={() => setOpen((v) => !v)}
         disabled={disabled || busy}
-        className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+        className={buttonClassName || 'rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}
       >
         {busy ? 'Generating…' : label}
       </button>

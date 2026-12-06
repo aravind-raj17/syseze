@@ -47,3 +47,6 @@ export function openInventory(navigate, path) {
 }
 
 if (typeof document !== 'undefined' && SITE !== 'all') document.title = `SysEze ${SITE_NAME}`;
+// The inventory site uses the teal look of its sign-in page throughout
+// (see .site-assets in index.css).
+if (typeof document !== 'undefined' && SITE === 'assets') document.documentElement.classList.add('site-assets');

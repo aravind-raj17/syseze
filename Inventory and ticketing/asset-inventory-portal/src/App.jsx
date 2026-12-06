@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
-import ProtectedRoute, { FullPageLoader, RequireClient, RequirePerm, RequireStaff, RoleHome } from './auth/ProtectedRoute';
+import ProtectedRoute, { FullPageLoader, RequireClient, RequireCompanyAccess, RequirePerm, RequireStaff, RequireStaffOrManager, RoleHome } from './auth/ProtectedRoute';
 import IdleLogoutWatcher from './auth/IdleLogoutWatcher';
 import Login from './auth/Login';
 import Register from './auth/Register';
@@ -16,6 +16,8 @@ import Dashboard from './pages/Dashboard';
 import ClientList from './pages/ClientList';
 const ClientAssets = lazy(() => import('./pages/ClientAssets'));
 const EmployeeList = lazy(() => import('./pages/EmployeeList'));
+const ClientPasswords = lazy(() => import('./pages/ClientPasswords'));
+const Vault = lazy(() => import('./pages/Vault'));
 import TicketList from './pages/TicketList';
 import TicketDetail from './pages/TicketDetail';
 import Approvals from './pages/Approvals';
@@ -81,9 +83,23 @@ export default function App() {
               <Route path="/portal/tickets/:ticketId" element={T(<Client><PortalTicket /></Client>)} />
             </Route>
 
+            {/* Staff and company managers */}
+            <Route element={<RequireStaffOrManager />}>
+              <Route path="/dashboard" element={<Staff><Dashboard /></Staff>} />
+              <Route element={<RequireCompanyAccess />}>
+                <Route path="/clients/:clientId" element={I(<Staff><ClientAssets /></Staff>)} />
+                <Route path="/clients/:clientId/employees" element={I(<Staff><EmployeeList /></Staff>)} />
+                <Route path="/clients/:clientId/passwords" element={I(<Staff><ClientPasswords /></Staff>)} />
+              </Route>
+            </Route>
+
             {/* Staff */}
             <Route element={<RequireStaff />}>
-              <Route path="/dashboard" element={<Staff><Dashboard /></Staff>} />
+              <Route element={<RequirePerm perm={P.VAULT} />}>
+                <Route path="/vault" element={I(<Staff><Vault /></Staff>)} />
+                <Route path="/vault/requests" element={I(<Staff><Vault /></Staff>)} />
+                <Route path="/vault/activity" element={I(<Staff><Vault /></Staff>)} />
+              </Route>
 
               <Route element={<RequirePerm perm={P.TICKETS_MANAGE} />}>
                 <Route path="/tickets" element={T(<Staff><TicketList /></Staff>)} />
@@ -97,8 +113,6 @@ export default function App() {
 
               <Route element={<RequirePerm perm={P.INVENTORY} />}>
                 <Route path="/clients" element={<Staff><ClientList /></Staff>} />
-                <Route path="/clients/:clientId" element={I(<Staff><ClientAssets /></Staff>)} />
-                <Route path="/clients/:clientId/employees" element={I(<Staff><EmployeeList /></Staff>)} />
               </Route>
 
               <Route element={<RequirePerm perm={P.REPORTS} />}>

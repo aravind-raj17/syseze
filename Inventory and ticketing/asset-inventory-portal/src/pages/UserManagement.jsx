@@ -4,7 +4,7 @@ import { useUsers } from '../hooks/useUsers';
 import { useClients } from '../hooks/useClients';
 import { approveAccount, createUserWithRole, declineAccount, deleteAccount, sendPasswordReset, setTemporaryPassword, setUserActive, updateUserAccess } from '../lib/users';
 import { useAuth } from '../auth/AuthContext';
-import { PERMISSIONS, roleDef, normalizeRole } from '../roleConstants';
+import { PERMISSIONS, roleDef, normalizeRole, roleHasCompany } from '../roleConstants';
 import UserFormDialog, { RolePicker } from '../components/UserFormDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Modal from '../components/ui/Modal';
@@ -19,6 +19,7 @@ const ROLE_CHIP = {
   agent: 'bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-300',
   helpdesk: 'bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-300',
   client: 'bg-slate-100 text-slate-600 ring-slate-500/20 dark:bg-slate-700/50 dark:text-slate-300',
+  manager: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300',
   pending: 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300',
 };
 
@@ -52,7 +53,7 @@ export default function UserManagement() {
       const r = normalizeRole(u.role);
       if (u.active === false) g.inactive.push(u);
       else if (r === 'pending') g.pending.push(u);
-      else if (r === 'client') g.client.push(u);
+      else if (roleHasCompany(r)) g.client.push(u);
       else g.staff.push(u);
     });
     return g;
@@ -136,7 +137,7 @@ export default function UserManagement() {
   };
 
   const handleSaveAccess = async () => {
-    if (editTarget.role === 'client' && !editTarget.clientId) return toast('Choose a company for a client user.', 'error');
+    if (roleHasCompany(editTarget.role) && !editTarget.clientId) return toast('Choose the company for this user.', 'error');
     await updateUserAccess(editTarget.id, { role: editTarget.role, clientId: editTarget.clientId, name: editTarget.name, isSponsor: editTarget.isSponsor }, me.email);
     toast(`Updated access for ${editTarget.email}.`);
     setEditTarget(null);
@@ -237,7 +238,7 @@ export default function UserManagement() {
                       {r === 'client' && u.isSponsor && <span className="ml-1 chip bg-amber-50 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300">Sponsor</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                      {r === 'client' ? clientName(u.clientId) : r === 'pending' && u.active !== false ? (
+                      {roleHasCompany(r) ? clientName(u.clientId) : r === 'pending' && u.active !== false ? (
                         <div className="flex flex-col gap-1">
                           <select className="input py-1.5 text-sm" value={chosenCompany(u)} onChange={(e) => setCompanyFor((m) => ({ ...m, [u.id]: e.target.value }))} aria-label={`Company for ${u.email}`}>
                             <option value="">Choose company…</option>
@@ -306,7 +307,7 @@ export default function UserManagement() {
               <input className="input" value={editTarget.name || ''} onChange={(e) => setEditTarget((t) => ({ ...t, name: e.target.value }))} />
             </label>
             <RolePicker value={editTarget.role} onChange={(role) => setEditTarget((t) => ({ ...t, role }))} />
-            {editTarget.role === 'client' && (
+            {roleHasCompany(editTarget.role) && (
               <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
                 Company
                 <select className="input" value={editTarget.clientId} onChange={(e) => setEditTarget((t) => ({ ...t, clientId: e.target.value }))}>

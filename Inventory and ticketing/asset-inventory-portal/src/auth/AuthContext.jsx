@@ -95,6 +95,7 @@ export function AuthProvider({ children }) {
       isAdmin: role === 'admin',
       isStaff: isStaffRole(role),
       isClient: role === 'client',
+      isManager: role === 'manager',
       isPending: role === 'pending',
       clientId: userDoc?.clientId || '',
       mustChangePassword: !!userDoc?.mustChangePassword,

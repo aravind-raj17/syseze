@@ -4,6 +4,8 @@ import { useAuth } from '../../auth/AuthContext';
 import { useTickets } from '../../hooks/useTickets';
 import { useUsers } from '../../hooks/useUsers';
 import { useAllApprovals } from '../../hooks/useApprovals';
+import { useClients } from '../../hooks/useClients';
+import { subscribeVaultRequests } from '../../lib/vault';
 import { PERMISSIONS as P } from '../../roleConstants';
 import { isOpenStatus } from '../../ticketConstants';
 import Logo from '../Logo';
@@ -12,10 +14,11 @@ import Icon from '../ui/Icon';
 import Avatar from '../ui/Avatar';
 import { SHOW_INVENTORY, SHOW_TICKETS, SITE, SITE_NAME, assetsUrl, ticketingUrl } from '../../lib/sites';
 
-function NavItem({ to, icon, label, badge, onClick }) {
+function NavItem({ to, icon, label, badge, onClick, end }) {
   return (
     <NavLink
       to={to}
+      end={end}
       onClick={onClick}
       className={({ isActive }) =>
         `group relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
@@ -59,7 +62,15 @@ function Section({ title, children }) {
 }
 
 export default function StaffShell({ children }) {
-  const { me, roleLabel, can, logout } = useAuth();
+  const { me, roleLabel, can, logout, isManager, clientId } = useAuth();
+  const { clients } = useClients();
+  const myCompany = isManager ? clients[0] : null;
+  const [vaultPending, setVaultPending] = useState(0);
+  const vaultOn = can(P.VAULT) && SHOW_INVENTORY;
+  useEffect(() => {
+    if (!vaultOn) return undefined;
+    return subscribeVaultRequests((rows) => setVaultPending(rows.filter((r) => r.status === 'pending' && r.requesterUid !== me.id).length), {}, () => {});
+  }, [vaultOn, me.id]);
   const { tickets } = useTickets();
   const { approvals } = useAllApprovals();
   const [open, setOpen] = useState(false);
@@ -94,16 +105,31 @@ export default function StaffShell({ children }) {
       </div>
 
       <nav className="flex flex-1 flex-col overflow-y-auto px-3 pb-4">
-        <Section title={SITE === 'assets' ? 'Workspace' : 'Service desk'}>
+        {isManager && (
+          <Section title={myCompany?.name || 'My company'}>
+            <NavItem to="/dashboard" icon="dashboard" label="Overview" onClick={close} />
+            <NavItem to={`/clients/${clientId}`} end icon="box" label="Assets" onClick={close} />
+            <NavItem to={`/clients/${clientId}/employees`} icon="users" label="Employees" onClick={close} />
+            <NavItem to={`/clients/${clientId}/passwords`} icon="lock" label="Passwords" onClick={close} />
+          </Section>
+        )}
+        {!isManager && <Section title={SITE === 'assets' ? 'Workspace' : 'Service desk'}>
           <NavItem to="/dashboard" icon="dashboard" label="Dashboard" onClick={close} />
           {SHOW_TICKETS && can(P.TICKETS_MANAGE) && <NavItem to="/tickets" icon="ticket" label="Tickets" badge={myOpen} onClick={close} />}
           {SHOW_TICKETS && can(P.TICKETS_MANAGE) && <NavItem to="/approvals" icon="approval" label="Approvals" badge={pendingApprovals} onClick={close} />}
           {can(P.DAILY_TASKS) && <NavItem to="/daily-tasks" icon="calendar" label="Daily tasks" onClick={close} />}
-        </Section>
+        </Section>}
 
         {can(P.INVENTORY) && (
           <Section title={SHOW_INVENTORY ? 'Inventory' : 'Companies'}>
             <NavItem to="/clients" icon="building" label={SHOW_INVENTORY ? 'Companies & assets' : 'Companies'} onClick={close} />
+          </Section>
+        )}
+
+        {vaultOn && (
+          <Section title="Security">
+            <NavItem to="/vault" end icon="lock" label="Password vault" onClick={close} />
+            <NavItem to="/vault/requests" icon="key" label="Access requests" badge={vaultPending} onClick={close} />
           </Section>
         )}
 
@@ -162,7 +188,7 @@ export default function StaffShell({ children }) {
             <Icon name="menu" className="h-5 w-5" />
           </button>
           <Logo className="h-7" />
-          <span className="text-sm font-semibold text-slate-900 dark:text-white">IT Service Portal</span>
+          <span className="text-sm font-semibold text-slate-900 dark:text-white">{SITE === 'all' ? 'IT Service Portal' : `SysEze ${SITE_NAME}`}</span>
         </header>
         <main>{children}</main>
       </div>

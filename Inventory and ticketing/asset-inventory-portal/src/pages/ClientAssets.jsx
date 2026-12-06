@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useClients } from '../hooks/useClients';
 import { useClientAssets } from '../hooks/useClientAssets';
 import { createAsset, updateAsset, retireAsset } from '../lib/firestore';
@@ -11,7 +11,9 @@ import AssetFormSlideOver from '../components/AssetFormSlideOver';
 import ConfirmDialog from '../components/ConfirmDialog';
 import BulkUploadDialog from '../components/BulkUploadDialog';
 import ExportMenu from '../components/ExportMenu';
-import ClientSubNav from '../components/ClientSubNav';
+import CompanyHeader, { heroBtn, heroBtnPrimary } from '../components/CompanyHeader';
+import AssetSummary from '../components/AssetSummary';
+import Icon from '../components/ui/Icon';
 
 const COLUMNS = [
   ['assetTag', 'Asset Tag'],
@@ -25,8 +27,8 @@ const COLUMNS = [
 
 export default function ClientAssets() {
   const { clientId } = useParams();
-  const navigate = useNavigate();
-  const { currentUser, isAdmin } = useAuth();
+  const { currentUser, isAdmin, isManager } = useAuth();
+  const readOnly = isManager;
   const { clients } = useClients();
   const { assets, loading } = useClientAssets(clientId);
 
@@ -122,54 +124,23 @@ export default function ClientAssets() {
   const exportFilenameBase = client ? `${client.code}-assets` : 'assets';
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4 p-6">
-      <div className="flex items-start gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/dashboard')}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          ← Back
-        </button>
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">{client?.name || '…'}</h1>
-            {client && (
-              <span className="rounded-full border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                {client.code}
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {client?.contactPerson} · {client?.contactEmail}
-          </p>
-          <div className="mt-2">
-            <ClientSubNav clientId={clientId} active="assets" />
-          </div>
-        </div>
+    <div className="page">
+      <CompanyHeader client={client} clientId={clientId} active="assets">
         <ExportMenu
+          label="Download report ▾"
+          buttonClassName={heroBtn}
           disabled={filteredSorted.length === 0}
           options={[
-            { label: 'CSV', onSelect: () => exportAssetsCSV(filteredSorted, exportFilenameBase) },
             { label: 'Excel (.xlsx)', onSelect: () => exportAssetsXLSX(filteredSorted, exportFilenameBase) },
             { label: 'PDF', onSelect: () => exportAssetsPDF(filteredSorted, exportFilenameBase, client?.name) },
+            { label: 'CSV', onSelect: () => exportAssetsCSV(filteredSorted, exportFilenameBase) },
           ]}
         />
-        <button
-          type="button"
-          onClick={() => setBulkOpen(true)}
-          className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          Bulk upload
-        </button>
-        <button
-          type="button"
-          onClick={openNewAsset}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          + Add asset
-        </button>
-      </div>
+        {!readOnly && <button type="button" onClick={() => setBulkOpen(true)} className={heroBtn}>Bulk upload</button>}
+        {!readOnly && <button type="button" onClick={openNewAsset} className={heroBtnPrimary}><Icon name="plus" className="h-4 w-4" /> Add asset</button>}
+      </CompanyHeader>
+
+      <AssetSummary assets={assets} onPick={(status) => { setStatusFilter(status); setPage(1); }} active={statusFilter} />
 
       {importNotice && (
         <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-500/10 dark:text-green-400">
@@ -215,9 +186,9 @@ export default function ClientAssets() {
       {loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading assets…</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="card overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <thead className="table-head">
               <tr>
                 {COLUMNS.map(([col, label]) => (
                   <th key={col} className="cursor-pointer select-none px-4 py-3" onClick={() => sortBy(col)}>
@@ -229,7 +200,7 @@ export default function ClientAssets() {
             </thead>
             <tbody>
               {pageItems.map((a) => (
-                <tr key={a.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
+                <tr key={a.id} className="table-row hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="px-4 py-3 font-mono text-[13px] dark:text-slate-200">{a.assetTag}</td>
                   <td className="px-4 py-3 dark:text-slate-200">{a.category}</td>
                   <td className="px-4 py-3 dark:text-slate-200">{[a.brand, a.model].filter(Boolean).join(' ') || '—'}</td>
@@ -239,13 +210,13 @@ export default function ClientAssets() {
                   <td className="px-4 py-3 dark:text-slate-200">{a.assignedTo || '—'}</td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
-                      <button
+                      {!readOnly && <button
                         type="button"
                         onClick={() => openEditAsset(a)}
                         className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         Edit
-                      </button>
+                      </button>}
                       {isAdmin && a.status !== 'Retired' && (
                         <button
                           type="button"

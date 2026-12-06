@@ -115,7 +115,7 @@ export async function createUserWithRole(values, createdByEmail) {
     name: values.name.trim(),
     email: values.email.trim().toLowerCase(),
     role: values.role,
-    clientId: values.role === 'client' ? values.clientId : '',
+    clientId: values.role === 'client' || values.role === 'manager' ? values.clientId : '',
     isSponsor: values.role === 'client' && !!values.isSponsor,
     active: true,
     // Admin-chosen passwords are known to the admin — make the user pick
@@ -129,7 +129,7 @@ export async function createUserWithRole(values, createdByEmail) {
 }
 
 export async function updateUserAccess(uid, { role, clientId, name, isSponsor }, changedBy) {
-  const patch = { role, clientId: role === 'client' ? clientId || '' : '', isSponsor: role === 'client' && !!isSponsor };
+  const patch = { role, clientId: role === 'client' || role === 'manager' ? clientId || '' : '', isSponsor: role === 'client' && !!isSponsor };
   if (name !== undefined) patch.name = name;
   await updateDoc(doc(db, 'users', uid), patch);
   await logAudit('user.role_changed', changedBy, { uid, role, clientId: patch.clientId });

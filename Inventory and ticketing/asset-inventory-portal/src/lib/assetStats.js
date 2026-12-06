@@ -32,3 +32,29 @@ export function countByClient(assets, clients, topN = 6) {
   const otherTotal = rows.slice(topN).reduce((sum, r) => sum + r.value, 0);
   return otherTotal > 0 ? [...top, { label: 'Other clients', value: otherTotal }] : top;
 }
+
+// Warranty end dates are stored as YYYY-MM-DD strings.
+const DAY = 24 * 60 * 60 * 1000;
+export function warrantyState(asset, now = Date.now()) {
+  if (!asset.warrantyExpiry || asset.status === 'Retired') return 'none';
+  const t = new Date(`${asset.warrantyExpiry}T00:00:00`).getTime();
+  if (Number.isNaN(t)) return 'none';
+  if (t < now) return 'expired';
+  if (t - now <= 90 * DAY) return 'soon';
+  return 'ok';
+}
+
+/** Headline numbers for one company or the whole estate. */
+export function assetSummary(assets) {
+  const live = assets.filter((a) => a.status !== 'Retired');
+  return {
+    total: live.length,
+    retired: assets.length - live.length,
+    active: assets.filter((a) => a.status === 'Active').length,
+    spare: assets.filter((a) => a.status === 'Spare' || a.status === 'Available').length,
+    repair: assets.filter((a) => a.status === 'In Repair').length,
+    assigned: live.filter((a) => (a.assignedTo || '').trim()).length,
+    warrantySoon: assets.filter((a) => warrantyState(a) === 'soon').length,
+    warrantyExpired: assets.filter((a) => warrantyState(a) === 'expired').length,
+  };
+}

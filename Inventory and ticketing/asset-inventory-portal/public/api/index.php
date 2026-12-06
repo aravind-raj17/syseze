@@ -21,6 +21,7 @@ use Syseze\PortalApi\Config;
 use Syseze\PortalApi\Firebase;
 use Syseze\PortalApi\Mail;
 use Syseze\PortalApi\RateLimit;
+use Syseze\PortalApi\Vault;
 
 ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
@@ -31,6 +32,7 @@ header('X-Frame-Options: DENY');
 
 require __DIR__ . '/lib/Config.php';
 require __DIR__ . '/lib/RateLimit.php';
+require __DIR__ . '/lib/Vault.php';
 
 function respond(array $data, int $status = 200): never
 {
@@ -100,6 +102,7 @@ if ($action === 'health') {
         'admin' => Config::serviceAccountPath() !== null && Config::vendorAutoload() !== null,
         'adminReport' => (bool) Config::env('ADMIN_REPORT_EMAIL'),
         'clientIp' => $ip,
+        'vault' => Vault::configured(),
     ]);
 }
 
@@ -945,6 +948,312 @@ switch ($action) {
         }
         $audit($disabled ? 'user.login_disabled' : 'user.login_enabled', $callerEmail, ['uid' => $uid]);
         respond(['ok' => true]);
+    }
+
+    // ======================================================= password vault
+    // Entries (vaultEntries) hold only descriptive fields; the password and
+    // notes are AES-256-GCM ciphertext in vaultSecrets, which no browser can
+    // read. Admins can reveal any time. Technicians ask for a company and,
+    // once another admin/technician approves, can reveal that company's
+    // passwords for 24 hours. Company managers ask for one password and may
+    // reveal it once (it hides after 10 minutes); the approval must be used
+    // within 24 hours. Every reveal is written to vaultAudit.
+    case 'vault_save':
+    case 'vault_delete':
+    case 'vault_request':
+    case 'vault_decide':
+    case 'vault_reveal': {
+        $role = (string) ($caller['role'] ?? '');
+        $canVault = in_array($role, ['admin', 'agent', 'standard'], true);
+        $isManager = $role === 'manager';
+        if (!$canVault && !$isManager) {
+            fail('Access denied.', 403);
+        }
+        if (!Vault::configured()) {
+            fail('The password vault is not set up on the server yet (VAULT_KEY).', 503);
+        }
+        $assetsBase = rtrim((string) Config::env('ASSETS_URL', 'https://assets.syseze.com'), '/');
+        $callerName = (string) (($caller['name'] ?? '') ?: $callerEmail);
+        $str = fn (string $k, int $max) => mb_substr(trim((string) ($body[$k] ?? '')), 0, $max);
+        $newId = fn () => bin2hex(random_bytes(10));
+        $now = Firebase::now();
+        $vaultAudit = function (string $what, array $details) use ($fb, $callerEmail, $role, $now): void {
+            try {
+                $fb->addDoc('vaultAudit', array_merge(['action' => $what, 'actorEmail' => $callerEmail, 'actorRole' => $role, 'at' => $now], $details));
+            } catch (Throwable $e) {
+                error_log('[portal-api] vault audit failed: ' . $e->getMessage());
+            }
+        };
+
+        if ($action === 'vault_save') {
+            if (!$canVault) {
+                fail('Access denied.', 403);
+            }
+            $id = $str('id', 40);
+            $title = $str('title', 120);
+            $meta = [
+                'title' => $title,
+                'username' => $str('username', 200),
+                'url' => $str('url', 300),
+                'category' => $str('category', 60),
+                'updatedAt' => $now,
+                'updatedBy' => $callerEmail,
+            ];
+            if ($title === '') {
+                fail('Give the entry a name.');
+            }
+            $password = (string) ($body['password'] ?? '');
+            $notes = array_key_exists('notes', $body) ? mb_substr((string) $body['notes'], 0, 4000) : null;
+            if (strlen($password) > 1000) {
+                fail('That password is too long.');
+            }
+            if ($id === '') {
+                $clientId = $str('clientId', 60);
+                $client = $clientId !== '' ? $fb->getDoc('clients', $clientId) : null;
+                if (!$client) {
+                    fail('Choose the company.');
+                }
+                if ($password === '') {
+                    fail('Enter the password.');
+                }
+                $id = $newId();
+                $fb->createDoc('vaultSecrets', $id, Vault::encrypt(['password' => $password, 'notes' => (string) $notes], $id));
+                $fb->createDoc('vaultEntries', $id, $meta + [
+                    'clientId' => $clientId,
+                    'hasNotes' => trim((string) $notes) !== '',
+                    'createdAt' => $now,
+                    'createdBy' => $callerEmail,
+                    'passwordChangedAt' => $now,
+                ]);
+                $vaultAudit('created', ['entryId' => $id, 'entryTitle' => $title, 'clientId' => $clientId]);
+                respond(['ok' => true, 'id' => $id]);
+            }
+            $entry = $fb->getDoc('vaultEntries', $id);
+            if (!$entry) {
+                fail('Entry not found.', 404);
+            }
+            if ($password !== '' || $notes !== null) {
+                $old = $fb->getDoc('vaultSecrets', $id);
+                $secret = $old ? Vault::decrypt($old, $id) : ['password' => '', 'notes' => ''];
+                if ($password !== '') {
+                    $secret['password'] = $password;
+                    $meta['passwordChangedAt'] = $now;
+                }
+                if ($notes !== null) {
+                    $secret['notes'] = $notes;
+                    $meta['hasNotes'] = trim($notes) !== '';
+                }
+                $enc = Vault::encrypt($secret, $id);
+                $old ? $fb->patchDoc('vaultSecrets', $id, $enc) : $fb->createDoc('vaultSecrets', $id, $enc);
+            }
+            $fb->patchDoc('vaultEntries', $id, $meta);
+            $vaultAudit($password !== '' ? 'password_changed' : 'updated', ['entryId' => $id, 'entryTitle' => $title, 'clientId' => (string) ($entry['clientId'] ?? '')]);
+            respond(['ok' => true, 'id' => $id]);
+        }
+
+        if ($action === 'vault_delete') {
+            if (!$callerIsAdmin) {
+                fail('Only an administrator can delete a password.', 403);
+            }
+            $id = $str('id', 40);
+            $entry = $id !== '' ? $fb->getDoc('vaultEntries', $id) : null;
+            if (!$entry) {
+                fail('Entry not found.', 404);
+            }
+            $fb->deleteDoc('vaultSecrets', $id);
+            $fb->deleteDoc('vaultEntries', $id);
+            $vaultAudit('deleted', ['entryId' => $id, 'entryTitle' => (string) ($entry['title'] ?? ''), 'clientId' => (string) ($entry['clientId'] ?? '')]);
+            respond(['ok' => true]);
+        }
+
+        // Approved, still-usable grants held by the caller.
+        $myGrants = function () use ($fb, $callerUid, $now): array {
+            return array_values(array_filter(
+                $fb->whereEquals('vaultRequests', 'requesterUid', $callerUid, 200),
+                fn ($r) => ($r['status'] ?? '') === 'approved' && tsSeconds($r['expiresAt'] ?? null) > $now->getTimestamp(),
+            ));
+        };
+
+        if ($action === 'vault_request') {
+            if ($callerIsAdmin) {
+                fail('Administrators can already see every password.');
+            }
+            if (!RateLimit::hit('vault_request', $callerUid, 10, 3600)) {
+                fail('Too many requests. Please try again later.', 429);
+            }
+            $reason = $str('reason', 500);
+            if ($reason === '') {
+                fail('Say why you need access.');
+            }
+            $entry = null;
+            if ($isManager) {
+                $entry = $fb->getDoc('vaultEntries', $str('entryId', 40));
+                if (!$entry || ($entry['clientId'] ?? '') !== ($caller['clientId'] ?? '') || ($caller['clientId'] ?? '') === '') {
+                    fail('Password not found.', 404);
+                }
+                $clientId = (string) $entry['clientId'];
+            } else {
+                $clientId = $str('clientId', 60);
+                if ($clientId === '' || !$fb->getDoc('clients', $clientId)) {
+                    fail('Choose the company.');
+                }
+            }
+            foreach ($fb->whereEquals('vaultRequests', 'requesterUid', $callerUid, 200) as $r) {
+                $same = $isManager ? ($r['entryId'] ?? '') === $entry['id'] : ($r['clientId'] ?? '') === $clientId;
+                if (!$same) {
+                    continue;
+                }
+                if (($r['status'] ?? '') === 'pending') {
+                    fail('You already have a request waiting for approval.', 409);
+                }
+                if (($r['status'] ?? '') === 'approved' && tsSeconds($r['expiresAt'] ?? null) > $now->getTimestamp()) {
+                    fail('Your request is already approved.', 409);
+                }
+            }
+            $company = $clientName($clientId);
+            $rid = $newId();
+            $fb->createDoc('vaultRequests', $rid, [
+                'requesterUid' => $callerUid,
+                'requesterEmail' => $callerEmail,
+                'requesterName' => $callerName,
+                'requesterRole' => $isManager ? 'manager' : 'agent',
+                'clientId' => $clientId,
+                'clientName' => $company,
+                'entryId' => $entry ? (string) $entry['id'] : null,
+                'entryTitle' => $entry ? (string) ($entry['title'] ?? '') : null,
+                'reason' => $reason,
+                'status' => 'pending',
+                'createdAt' => $now,
+            ]);
+            $vaultAudit('requested', ['requestId' => $rid, 'clientId' => $clientId, 'entryId' => $entry['id'] ?? null]);
+
+            $what = $entry ? "the password \"{$entry['title']}\" ({$company})" : "all {$company} passwords for 24 hours";
+            $sent = [];
+            foreach (['admin', 'agent', 'standard'] as $r) {
+                foreach ($fb->whereEquals('users', 'role', $r, 200) as $u) {
+                    $to = strtolower((string) ($u['email'] ?? ''));
+                    if ($to === '' || $to === $callerEmail || ($u['active'] ?? true) === false || isset($sent[$to])) {
+                        continue;
+                    }
+                    $sent[$to] = true;
+                    $safeSend($to, (string) ($u['name'] ?? $to), "Password access request: {$company}", Mail::render([
+                        'heading' => 'Password access request',
+                        'intro' => "{$callerName} is asking to see {$what}.",
+                        'rows' => ['Requested by' => "{$callerName} ({$callerEmail})", 'Role' => $isManager ? 'Company manager' : 'IT technician', 'Company' => $company, 'Reason' => $reason],
+                        'button' => ['label' => 'Review the request', 'url' => $assetsBase . '/vault/requests'],
+                        'footer' => 'Only approve if you know why this person needs it. Every view is logged.',
+                    ]));
+                }
+            }
+            respond(['ok' => true, 'id' => $rid]);
+        }
+
+        if ($action === 'vault_decide') {
+            if (!$canVault) {
+                fail('Access denied.', 403);
+            }
+            $rid = $str('id', 40);
+            $req = $rid !== '' ? $fb->getDoc('vaultRequests', $rid) : null;
+            if (!$req) {
+                fail('Request not found.', 404);
+            }
+            if (($req['requesterUid'] ?? '') === $callerUid) {
+                fail('Someone else has to approve your own request.', 403);
+            }
+            if (($req['status'] ?? '') !== 'pending') {
+                fail('This request has already been decided.', 409);
+            }
+            $approve = ($body['decision'] ?? '') === 'approve';
+            $note = $str('note', 500);
+            $expires = $now->modify('+24 hours');
+            $fb->patchDoc('vaultRequests', $rid, [
+                'status' => $approve ? 'approved' : 'rejected',
+                'decidedAt' => $now,
+                'decidedBy' => $callerEmail,
+                'decidedByName' => $callerName,
+                'decisionNote' => $note,
+                'expiresAt' => $approve ? $expires : null,
+            ]);
+            $vaultAudit($approve ? 'approved' : 'rejected', ['requestId' => $rid, 'clientId' => (string) ($req['clientId'] ?? ''), 'entryId' => $req['entryId'] ?? null, 'requesterEmail' => (string) ($req['requesterEmail'] ?? '')]);
+            $isMgrReq = ($req['requesterRole'] ?? '') === 'manager';
+            $company = (string) ($req['clientName'] ?? '');
+            $intro = $approve
+                ? ($isMgrReq
+                    ? "Your request to see \"{$req['entryTitle']}\" was approved by {$callerName}. You can view it once, within the next 24 hours; it hides again 10 minutes after you open it."
+                    : "Your request to see the {$company} passwords was approved by {$callerName}. You have access for 24 hours.")
+                : "Your password access request for {$company} was not approved by {$callerName}.";
+            $rows = ['Company' => $company];
+            if ($note !== '') {
+                $rows['Note'] = $note;
+            }
+            $safeSend((string) $req['requesterEmail'], (string) ($req['requesterName'] ?? ''), $approve ? "Approved: password access for {$company}" : "Not approved: password access for {$company}", Mail::render([
+                'heading' => $approve ? 'Access approved' : 'Access not approved',
+                'intro' => $intro,
+                'rows' => $rows,
+                'button' => $approve ? ['label' => 'Open the password vault', 'url' => $assetsBase . '/clients/' . rawurlencode((string) $req['clientId']) . '/passwords'] : null,
+            ]));
+            respond(['ok' => true]);
+        }
+
+        // vault_reveal
+        if (!RateLimit::hit('vault_reveal', $callerUid, 60, 3600)) {
+            fail('Too many requests. Please try again later.', 429);
+        }
+        $id = $str('entryId', 40);
+        $entry = $id !== '' ? $fb->getDoc('vaultEntries', $id) : null;
+        if (!$entry) {
+            fail('Password not found.', 404);
+        }
+        $clientId = (string) ($entry['clientId'] ?? '');
+        $grant = null;
+        $hideAt = null;
+        if ($callerIsAdmin) {
+            // Admins: always.
+        } elseif ($canVault) {
+            foreach ($myGrants() as $g) {
+                if (($g['requesterRole'] ?? '') === 'agent' && ($g['clientId'] ?? '') === $clientId) {
+                    $grant = $g;
+                    break;
+                }
+            }
+            if (!$grant) {
+                fail('Ask for access to this company\'s passwords first.', 403);
+            }
+        } else {
+            if ($clientId === '' || $clientId !== ($caller['clientId'] ?? '')) {
+                fail('Password not found.', 404);
+            }
+            foreach ($myGrants() as $g) {
+                if (($g['entryId'] ?? '') === $id && empty($g['usedAt'])) {
+                    $grant = $g;
+                    break;
+                }
+            }
+            if (!$grant) {
+                fail('Ask for approval to view this password.', 403);
+            }
+            // One view only: mark used before handing the secret over.
+            $hideAt = $now->modify('+10 minutes');
+            $fb->patchDoc('vaultRequests', (string) $grant['id'], ['status' => 'used', 'usedAt' => $now, 'hideAt' => $hideAt]);
+        }
+        $sec = $fb->getDoc('vaultSecrets', $id);
+        if (!$sec) {
+            fail('This entry has no password stored.', 404);
+        }
+        try {
+            $secret = Vault::decrypt($sec, $id);
+        } catch (Throwable $e) {
+            error_log('[portal-api] vault decrypt: ' . $e->getMessage());
+            fail('This password could not be decrypted.', 500);
+        }
+        $vaultAudit('viewed', ['entryId' => $id, 'entryTitle' => (string) ($entry['title'] ?? ''), 'clientId' => $clientId, 'requestId' => $grant['id'] ?? null]);
+        respond([
+            'ok' => true,
+            'password' => $secret['password'],
+            'notes' => $secret['notes'],
+            'hideAt' => $hideAt ? $hideAt->format(DATE_ATOM) : null,
+            'accessUntil' => $grant && !$hideAt ? (new DateTimeImmutable('@' . tsSeconds($grant['expiresAt'] ?? null)))->format(DATE_ATOM) : null,
+        ]);
     }
 
     default:

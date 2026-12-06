@@ -17,6 +17,7 @@ import TicketStatusBadge from '../components/TicketStatusBadge';
 import TicketPriorityBadge from '../components/TicketPriorityBadge';
 import Icon from '../components/ui/Icon';
 import { timeAgo } from '../components/tickets/Conversation';
+import InventoryDashboard from '../components/InventoryDashboard';
 
 const CATEGORY_TILE_COLORS = {
   Laptop: 'blue', Desktop: 'aqua', Monitor: 'magenta', Mouse: 'orange', Keyboard: 'yellow', Headset: 'red',
@@ -51,7 +52,15 @@ function Kpi({ label, value, icon, tone, onClick, sub }) {
   );
 }
 
+// The Asset Inventory site (and company managers anywhere) get the
+// inventory dashboard; the Service Desk keeps its own.
 export default function Dashboard() {
+  const { isManager } = useAuth();
+  if (isManager || !SHOW_TICKETS) return <InventoryDashboard />;
+  return <ServiceDeskDashboard />;
+}
+
+function ServiceDeskDashboard() {
   const { me, can } = useAuth();
   const navigate = useNavigate();
   const inventory = can(PERMISSIONS.INVENTORY);

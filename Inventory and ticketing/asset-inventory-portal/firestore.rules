@@ -8,6 +8,8 @@ rules_version = '2';
 //   standard  legacy name for agent (pre-RBAC accounts)
 //   helpdesk  tickets + approvals + daily tasks only (no inventory)
 //   client    a client company's employee: only their own tickets
+//   manager   company owner/manager: read-only view of their own company's
+//             assets and employees on the Asset Inventory; no tickets
 //   pending   signed up but not yet given access: nothing
 //
 // A user with active == false is denied everything except reading their
@@ -28,6 +30,9 @@ service cloud.firestore {
     function isStaff() { return roleIn(['admin', 'agent', 'standard', 'helpdesk']); }
     function canInventory() { return roleIn(['admin', 'agent', 'standard']); }
     function isClientUser() { return roleIn(['client']); }
+    function isManager() { return roleIn(['manager']); }
+    function canVault() { return roleIn(['admin', 'agent', 'standard']); }
+    function myCompany(clientId) { return isManager() && myClientId() != '' && myClientId() == clientId; }
     function myClientId() { return me().get('clientId', ''); }
     function myEmail() { return request.auth.token.email; }
     function changedKeys() { return request.resource.data.diff(resource.data).affectedKeys(); }
@@ -89,7 +94,7 @@ service cloud.firestore {
 
     // ---------- companies ----------
     match /clients/{clientId} {
-      allow get: if isStaff() || (isClientUser() && myClientId() == clientId);
+      allow get: if isStaff() || (isClientUser() && myClientId() == clientId) || myCompany(clientId);
       allow list: if isStaff();
       allow create, update, delete: if isAdmin();
     }
@@ -98,14 +103,16 @@ service cloud.firestore {
     // "Deleting" an asset means retiring it (status -> Retired); only admins
     // may make that transition. Same pattern for employees (status Delete).
     match /assets/{assetId} {
-      allow read, create: if canInventory();
+      allow read: if canInventory() || myCompany(resource.data.clientId);
+      allow create: if canInventory();
       allow update: if canInventory() &&
         (isAdmin() || request.resource.data.status != 'Retired' || resource.data.status == 'Retired');
       allow delete: if isAdmin();
     }
 
     match /employees/{employeeId} {
-      allow read, create: if canInventory();
+      allow read: if canInventory() || myCompany(resource.data.clientId);
+      allow create: if canInventory();
       allow update: if canInventory() &&
         (isAdmin() || request.resource.data.status != 'Delete' || resource.data.status == 'Delete');
       allow delete: if isAdmin();
@@ -116,6 +123,25 @@ service cloud.firestore {
       allow read: if canInventory();
       allow create: if canInventory() && request.resource.data.changedBy == myEmail();
       allow update, delete: if false;
+    }
+
+    // ---------- password vault ----------
+    // Every write goes through the server API (service account). Browsers can
+    // read entry names (never the secret); vaultSecrets is unreadable.
+    match /vaultEntries/{entryId} {
+      allow read: if canVault() || myCompany(resource.data.clientId);
+      allow write: if false;
+    }
+    match /vaultSecrets/{entryId} {
+      allow read, write: if false;
+    }
+    match /vaultRequests/{requestId} {
+      allow read: if canVault() || (isManager() && resource.data.requesterUid == request.auth.uid);
+      allow write: if false;
+    }
+    match /vaultAudit/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ---------- tickets ----------

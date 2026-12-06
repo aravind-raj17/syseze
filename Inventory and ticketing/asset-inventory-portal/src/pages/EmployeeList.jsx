@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useClients } from '../hooks/useClients';
 import { useClientEmployees } from '../hooks/useClientEmployees';
 import { createEmployee, updateEmployee } from '../lib/employees';
@@ -9,13 +9,14 @@ import { EMPTY_EMPLOYEE_FORM } from '../employeeConstants';
 import EmployeeStatusBadge from '../components/EmployeeStatusBadge';
 import EmployeeFormDialog from '../components/EmployeeFormDialog';
 import EmployeeBulkUploadDialog from '../components/EmployeeBulkUploadDialog';
-import ClientSubNav from '../components/ClientSubNav';
+import CompanyHeader, { heroBtn, heroBtnPrimary } from '../components/CompanyHeader';
+import Icon from '../components/ui/Icon';
 import ExportMenu from '../components/ExportMenu';
 
 export default function EmployeeList() {
   const { clientId } = useParams();
-  const navigate = useNavigate();
-  const { currentUser, isAdmin } = useAuth();
+  const { currentUser, isAdmin, isManager } = useAuth();
+  const readOnly = isManager;
   const { clients } = useClients();
   const { employees, loading } = useClientEmployees(clientId);
 
@@ -57,54 +58,21 @@ export default function EmployeeList() {
   };
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4 p-6">
-      <div className="flex items-start gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/dashboard')}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          ← Back
-        </button>
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">{client?.name || '…'}</h1>
-            {client && (
-              <span className="rounded-full border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                {client.code}
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {client?.contactPerson} · {client?.contactEmail}
-          </p>
-          <div className="mt-2">
-            <ClientSubNav clientId={clientId} active="employees" />
-          </div>
-        </div>
+    <div className="page">
+      <CompanyHeader client={client} clientId={clientId} active="employees">
         <ExportMenu
+          label="Download report ▾"
+          buttonClassName={heroBtn}
           disabled={employees.length === 0}
           options={[
-            { label: 'CSV', onSelect: () => exportEmployeesCSV(employees, exportFilenameBase) },
             { label: 'Excel (.xlsx)', onSelect: () => exportEmployeesXLSX(employees, exportFilenameBase) },
             { label: 'PDF', onSelect: () => exportEmployeesPDF(employees, exportFilenameBase, `${client?.name || ''} — Employees`) },
+            { label: 'CSV', onSelect: () => exportEmployeesCSV(employees, exportFilenameBase) },
           ]}
         />
-        <button
-          type="button"
-          onClick={() => setBulkOpen(true)}
-          className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          Bulk upload
-        </button>
-        <button
-          type="button"
-          onClick={openNew}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          + Add employee
-        </button>
-      </div>
+        {!readOnly && <button type="button" onClick={() => setBulkOpen(true)} className={heroBtn}>Bulk upload</button>}
+        {!readOnly && <button type="button" onClick={openNew} className={heroBtnPrimary}><Icon name="plus" className="h-4 w-4" /> Add employee</button>}
+      </CompanyHeader>
 
       {importNotice && (
         <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-500/10 dark:text-green-400">
@@ -115,9 +83,9 @@ export default function EmployeeList() {
       {loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading employees…</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="card overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <thead className="table-head">
               <tr>
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Email ID</th>
@@ -129,7 +97,7 @@ export default function EmployeeList() {
             </thead>
             <tbody>
               {employees.map((e) => (
-                <tr key={e.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
+                <tr key={e.id} className="table-row hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{e.name}</td>
                   <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{e.email}</td>
                   <td className="px-4 py-3 dark:text-slate-200">{e.organizationName}</td>
@@ -137,13 +105,13 @@ export default function EmployeeList() {
                   <td className="px-4 py-3"><EmployeeStatusBadge status={e.status} /></td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end">
-                      <button
+                      {!readOnly && <button
                         type="button"
                         onClick={() => openEdit(e)}
                         className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         Edit
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>

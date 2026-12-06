@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ASSIGNABLE_ROLES, EMPTY_USER_FORM, ROLE_DEFS, validatePassword } from '../roleConstants';
+import { ASSIGNABLE_ROLES, EMPTY_USER_FORM, ROLE_DEFS, roleHasCompany, validatePassword } from '../roleConstants';
 import Modal from './ui/Modal';
 import Icon from './ui/Icon';
 
@@ -48,7 +48,7 @@ export default function UserFormDialog({ open, saving, clients, onSave, onClose 
     if (!values.name.trim() || !values.email.trim()) return setError('Name and email are required.');
     const pwErr = validatePassword(values.password);
     if (pwErr) return setError(`Password: ${pwErr}`);
-    if (values.role === 'client' && !values.clientId) return setError('Choose the company this user belongs to.');
+    if (roleHasCompany(values.role) && !values.clientId) return setError('Choose the company this user belongs to.');
     try {
       await onSave(values);
     } catch (err) {
@@ -85,7 +85,7 @@ export default function UserFormDialog({ open, saving, clients, onSave, onClose 
           <span className="text-xs font-normal text-slate-500">Share it with the user privately (e.g. phone or chat). It works only until they set their own.</span>
         </Field>
         <Field label="Role"><RolePicker value={values.role} onChange={(role) => setValues((v) => ({ ...v, role }))} /></Field>
-        {values.role === 'client' && (
+        {roleHasCompany(values.role) && (
           <Field label="Company *">
             <select className="input" value={values.clientId} onChange={set('clientId')}>
               <option value="">Select company…</option>

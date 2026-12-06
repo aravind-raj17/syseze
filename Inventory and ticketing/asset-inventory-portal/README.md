@@ -21,6 +21,7 @@ This is the complete reference for the SysEze ticketing system: what it does, ho
 11. [Making changes yourself](#11-making-changes-yourself)
 12. [Troubleshooting](#12-troubleshooting)
 13. [History: everything implemented, in order](#13-history-everything-implemented-in-order)
+- [Asset Inventory and password vault](#asset-inventory-assetssysezecom)
 14. [Open to-dos](#14-open-to-dos)
 
 ---
@@ -489,6 +490,72 @@ After changing CSS or the app, ask users to refresh with **Cmd+Shift+R** (Mac) o
 
 ---
 
+## Asset Inventory (assets.syseze.com)
+
+**Who can use it:**
+- Administrators
+- IT Technicians
+- **Company managers**
+
+Everyone else who signs in, such as client users and Helpdesk, sees a "No access" page with a link to the Service Desk. Company managers see the reverse on the Service Desk. The database rules enforce the same limits.
+
+**Look:** the whole site uses the teal colours of its sign-in page. The palette is in `html.site-assets` in `src/index.css`.
+
+**Dashboard:**
+- device totals
+- the share of devices assigned to people
+- spare stock and devices in repair
+- warranty alerts (expired, or ending within 90 days)
+- devices by status and by type
+- a card per company with a status bar
+- a warranty watch list
+- recent changes
+
+**Company manager** (role *Company manager* in Users & access, tied to one company):
+- Sees only their own company: an overview, assets, employees and the password list.
+- Can download the asset report (Excel or PDF) and the employee list.
+- Cannot change anything, and has no Service Desk access.
+- To create one: **Users & access → Create user → Company manager → choose the company**.
+
+### Password vault
+
+**Where:** Menu → **Password vault**, or a company's **Passwords** tab.
+
+**How passwords are stored:**
+- Passwords and notes are encrypted on the server (AES-256-GCM) with the `VAULT_KEY` secret.
+- The database only ever holds scrambled text, and browsers cannot read it at all.
+- Names, usernames and web addresses are visible to admins and technicians, and to that company's managers.
+
+| Who | Can see a password |
+|---|---|
+| Administrator | Any time, no approval |
+| IT Technician | Asks for a company and gives a reason. When an admin or **another** technician approves, they can see that company's passwords for **24 hours**. |
+| Company manager | Asks for **one** password and gives a reason. When approved, they can view it **once**. It hides after **10 minutes**, and the approval must be used within 24 hours. |
+| Anyone else | Never |
+
+More rules:
+- Nobody can approve their own request. Approvers get an email; the person asking gets an email with the decision.
+- Technicians can add and edit passwords without approval. Only admins can delete them.
+- On screen, a password shown to staff hides itself after 2 minutes. Click Show again to see it.
+- **Every** view, add, change, delete and decision is written to the vault **Activity log**, which only admins can see.
+
+**Approve requests:** Menu → **Access requests**. The badge shows how many are waiting.
+
+**The vault key (`VAULT_KEY`):**
+- It is a GitHub secret. **Deploy Server Config & Firestore Rules** adds it to the server `.env`.
+- Keep a copy somewhere safe, for example your own password manager. **If it is lost, the stored passwords cannot be recovered.**
+- Never change it once passwords are stored. They would all become unreadable.
+
+**Key files:**
+- `public/api/lib/Vault.php`: encryption
+- `vault_*` actions in `public/api/index.php`
+- `src/lib/vault.js`
+- `src/pages/ClientPasswords.jsx`
+- `src/pages/Vault.jsx`
+- `src/components/InventoryDashboard.jsx`
+
+---
+
 ## 14. Open to-dos
 
 - [ ] **Rotate keys before go-live:** create a new Firebase service-account key and a new Entra ID client secret, update the `FIREBASE_SERVICE_ACCOUNT` and `PORTAL_ENV` secrets, run **Deploy Server Config & Firestore Rules**, then delete the old key and secret.
@@ -496,4 +563,5 @@ After changing CSS or the app, ask users to refresh with **Cmd+Shift+R** (Mac) o
 - [ ] Create the technician accounts and set the **default technician** in Settings.
 - [ ] Tick **Business sponsor** on the right person at each company.
 - [ ] Decide whether each company's **code** (the ticket prefix) is final.
+- [ ] Set the **`VAULT_KEY`** GitHub secret (see Asset Inventory → Password vault), keep a copy safe, then run **Deploy Server Config & Firestore Rules**.
 - [ ] Confirm the Hostinger **cron job** for `monthly-report.php` runs on the 1st of each month.

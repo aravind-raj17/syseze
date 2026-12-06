@@ -274,3 +274,63 @@ body {
     animation: none;
   }
 }
+
+
+/* ------------------------------------------------------------------
+   Asset Inventory (assets.syseze.com): same layout, teal palette taken
+   from its sign-in page. Every brand-* / accent-* utility follows these
+   variables, so the whole app re-colours from here.
+   ------------------------------------------------------------------ */
+html.site-assets {
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-300: #5eead4;
+  --color-brand-400: #2dd4bf;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+  --color-ink-950: #03141b;
+  --color-ink-900: #06222a;
+  --color-ink-800: #0b3b3f;
+  --color-accent-500: #10b981;
+  --color-accent-600: #059669;
+}
+.site-assets .app-canvas {
+  background-color: #f3f8f8;
+  background-image:
+    linear-gradient(rgba(13, 148, 136, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(13, 148, 136, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.dark.site-assets .app-canvas,
+.site-assets.dark .app-canvas {
+  background-color: #03141b;
+  background-image:
+    linear-gradient(rgba(45, 212, 191, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 212, 191, 0.05) 1px, transparent 1px);
+}
+.site-assets .sidebar-surface {
+  background:
+    radial-gradient(120% 60% at 0% 0%, rgba(13, 148, 136, 0.35) 0%, transparent 55%),
+    radial-gradient(120% 60% at 100% 100%, rgba(5, 150, 105, 0.28) 0%, transparent 60%),
+    linear-gradient(180deg, #06222a 0%, #03141b 100%);
+}
+.site-assets .hero-surface {
+  background:
+    radial-gradient(60% 120% at 100% 0%, rgba(8, 145, 178, 0.4) 0%, transparent 60%),
+    radial-gradient(70% 140% at 0% 100%, rgba(5, 150, 105, 0.45) 0%, transparent 60%),
+    linear-gradient(135deg, #0b3b3f 0%, #06222a 55%, #03141b 100%);
+}
+.site-assets .hero-surface::after {
+  background-image:
+    linear-gradient(rgba(45, 212, 191, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 212, 191, 0.12) 1px, transparent 1px);
+}
+.dark.site-assets .card,
+.site-assets.dark .card {
+  background-color: #071d24;
+  border-color: rgba(45, 212, 191, 0.12);
+}

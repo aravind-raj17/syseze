@@ -14,6 +14,7 @@ export const PERMISSIONS = {
   USERS_RESET: 'users.reset', // reset passwords for client users
   CLIENTS_MANAGE: 'clients.manage', // add/edit companies, registration links
   SETTINGS: 'settings',
+  VAULT: 'vault', // password vault: add/edit entries, request access, approve requests
 };
 
 const P = PERMISSIONS;
@@ -31,7 +32,7 @@ export const ROLE_DEFS = {
     short: 'Technician',
     description: 'Works tickets and approvals, manages inventory, resets client passwords.',
     staff: true,
-    perms: [P.TICKETS_MANAGE, P.INVENTORY, P.DAILY_TASKS, P.USERS_RESET],
+    perms: [P.TICKETS_MANAGE, P.INVENTORY, P.DAILY_TASKS, P.USERS_RESET, P.VAULT],
   },
   helpdesk: {
     label: 'Helpdesk (tickets only)',
@@ -39,6 +40,13 @@ export const ROLE_DEFS = {
     description: 'Tickets and approvals only, plus client password resets. No inventory.',
     staff: true,
     perms: [P.TICKETS_MANAGE, P.DAILY_TASKS, P.USERS_RESET],
+  },
+  manager: {
+    label: 'Company manager',
+    short: 'Manager',
+    description: 'Asset Inventory only: sees their own company\'s assets and employees, and can ask to view a password. No Service Desk.',
+    staff: false,
+    perms: [],
   },
   client: {
     label: 'Client user',
@@ -56,7 +64,15 @@ export const ROLE_DEFS = {
   },
 };
 
-export const ASSIGNABLE_ROLES = ['admin', 'agent', 'helpdesk', 'client'];
+export const ASSIGNABLE_ROLES = ['admin', 'agent', 'helpdesk', 'client', 'manager'];
+
+/** Roles that belong to one company (need a company chosen). */
+export function roleHasCompany(role) {
+  return role === 'client' || role === 'manager';
+}
+
+/** Who may use the Asset Inventory site at all. */
+export const INVENTORY_SITE_ROLES = ['admin', 'agent', 'manager'];
 export const STAFF_ROLES = ['admin', 'agent', 'helpdesk', 'standard'];
 
 export function normalizeRole(role) {

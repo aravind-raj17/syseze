@@ -1,7 +1,10 @@
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import ForceChangePassword from './ForceChangePassword';
 import PendingAccount from './PendingAccount';
+import NoSiteAccess from './NoSiteAccess';
+import { SITE } from '../lib/sites';
+import { INVENTORY_SITE_ROLES, PERMISSIONS } from '../roleConstants';
 
 export function FullPageLoader({ label = 'Loading…' }) {
   return (
@@ -22,12 +25,41 @@ export default function ProtectedRoute() {
   if (!currentUser) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   if (profileError || isPending) return <PendingAccount />;
   if (mustChangePassword) return <ForceChangePassword />;
+  return <SiteGate />;
+}
+
+// assets.syseze.com is for admins, technicians and company managers only;
+// company managers have no Service Desk access.
+function SiteGate() {
+  const { role } = useAuth();
+  if (SITE === 'assets' && !INVENTORY_SITE_ROLES.includes(role)) return <NoSiteAccess />;
+  if (SITE === 'ticketing' && role === 'manager') return <NoSiteAccess />;
   return <Outlet />;
 }
 
+/** Staff, or a company manager (dashboard, account). */
+export function RequireStaffOrManager() {
+  const { isStaff, isManager } = useAuth();
+  if (isStaff || isManager) return <Outlet />;
+  return <Navigate to="/portal" replace />;
+}
+
+/**
+ * One company's inventory pages: technicians/admins for any company, a
+ * company manager only for their own (read-only).
+ */
+export function RequireCompanyAccess() {
+  const { can, isManager, clientId } = useAuth();
+  const { clientId: param } = useParams();
+  if (can(PERMISSIONS.INVENTORY)) return <Outlet />;
+  if (isManager && clientId && param === clientId) return <Outlet />;
+  return <Navigate to="/dashboard" replace />;
+}
+
 export function RequireStaff() {
-  const { isStaff } = useAuth();
-  return isStaff ? <Outlet /> : <Navigate to="/portal" replace />;
+  const { isStaff, isManager } = useAuth();
+  if (isStaff) return <Outlet />;
+  return <Navigate to={isManager ? '/dashboard' : '/portal'} replace />;
 }
 
 export function RequireClient() {

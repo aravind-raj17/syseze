@@ -5,6 +5,7 @@ name: Deploy Server Config & Firestore Rules
 #
 #   PORTAL_ENV                 full text of the .env file (SMTP etc.)
 #   FIREBASE_SERVICE_ACCOUNT   full JSON of the Firebase service-account key
+#   VAULT_KEY                  password-vault encryption key (added to .env)
 #
 # Both files go to public_html/monthly-report-automation/, which denies all
 # web access (.htaccess). The portal API and the monthly cron read them there.
@@ -27,10 +28,12 @@ jobs:
         env:
           PORTAL_ENV: ${{ secrets.PORTAL_ENV }}
           SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
         run: |
           mkdir -p cfg
           n=0
           if [ -n "$PORTAL_ENV" ]; then printf '%s\n' "$PORTAL_ENV" > cfg/.env; n=$((n+1)); echo "- .env" >> $GITHUB_STEP_SUMMARY; fi
+          if [ -n "$PORTAL_ENV" ] && [ -n "$VAULT_KEY" ]; then printf 'VAULT_KEY=%s\n' "$VAULT_KEY" >> cfg/.env; echo "- vault key" >> $GITHUB_STEP_SUMMARY; fi
           if [ -n "$SA_JSON" ]; then
             printf '%s' "$SA_JSON" > cfg/service-account.json
             python3 -c "import json;d=json.load(open('cfg/service-account.json'));assert d['private_key'] and d['client_email']" \
