@@ -86,7 +86,7 @@ function OpenRegister() {
         <AuthField label="Work email">
           <input type="email" autoComplete="email" value={values.email} onChange={set('email')} className={authInput} placeholder="you@company.com" />
         </AuthField>
-        <AuthField label="Company name" hint="The company you work for — e.g. ARP Advisory or CMART Solutions.">
+        <AuthField label="Company name">
           <input autoComplete="organization" value={values.company} onChange={set('company')} className={authInput} placeholder="Your company" />
         </AuthField>
         <AuthField label="Phone (optional)">
