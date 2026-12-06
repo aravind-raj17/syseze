@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { openInventory } from '../lib/sites';
 import { useClients } from '../hooks/useClients';
 import { useUsers } from '../hooks/useUsers';
 import { useTickets } from '../hooks/useTickets';
@@ -83,7 +84,7 @@ export default function ClientList() {
                     {(c.code || c.name || '?').slice(0, 3).toUpperCase()}
                   </span>
                   <div className="min-w-0">
-                    <button type="button" onClick={() => navigate(`/clients/${c.id}`)} className="block truncate text-left font-semibold text-slate-900 hover:text-brand-600 dark:text-white">{c.name}</button>
+                    <button type="button" onClick={() => openInventory(navigate, `/clients/${c.id}`)} className="block truncate text-left font-semibold text-slate-900 hover:text-brand-600 dark:text-white">{c.name}</button>
                     <p className="truncate text-xs text-slate-500">{c.contactPerson || 'No contact'}{c.contactEmail ? ` · ${c.contactEmail}` : ''}</p>
                   </div>
                 </div>
@@ -97,8 +98,8 @@ export default function ClientList() {
               </div>
 
               <div className="mt-auto flex flex-wrap gap-1.5">
-                <button type="button" onClick={() => navigate(`/clients/${c.id}`)} className="btn btn-secondary btn-sm"><Icon name="box" className="h-3.5 w-3.5" /> Assets</button>
-                <button type="button" onClick={() => navigate(`/clients/${c.id}/employees`)} className="btn btn-secondary btn-sm"><Icon name="users" className="h-3.5 w-3.5" /> Employees</button>
+                <button type="button" onClick={() => openInventory(navigate, `/clients/${c.id}`)} className="btn btn-secondary btn-sm"><Icon name="box" className="h-3.5 w-3.5" /> Assets</button>
+                <button type="button" onClick={() => openInventory(navigate, `/clients/${c.id}/employees`)} className="btn btn-secondary btn-sm"><Icon name="users" className="h-3.5 w-3.5" /> Employees</button>
                 {canManage && (
                   <>
                     <button type="button" onClick={() => setLinkClient(c)} className="btn btn-secondary btn-sm"><Icon name="link" className="h-3.5 w-3.5" /> Invite link</button>

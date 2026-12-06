@@ -39,9 +39,9 @@ function NavItem({ to, icon, label, badge, onClick }) {
   );
 }
 
-function SiteLink({ href, icon, label }) {
+function SiteLink({ href, icon, label, newTab }) {
   return (
-    <a href={href} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white">
+    <a href={href} {...(newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white">
       <Icon name={icon} className="h-[18px] w-[18px] text-slate-400" />
       <span className="flex-1">{label}</span>
       <Icon name="arrowRight" className="h-3.5 w-3.5 text-slate-500" />
@@ -117,7 +117,7 @@ export default function StaffShell({ children }) {
 
         {SITE === 'ticketing' && can(P.INVENTORY) && (
           <Section title="Switch to">
-            <SiteLink href={assetsUrl('/clients')} icon="box" label="Asset Inventory" />
+            <SiteLink href={assetsUrl('/clients')} icon="box" label="Asset Inventory" newTab />
           </Section>
         )}
         {SITE === 'assets' && can(P.TICKETS_MANAGE) && (

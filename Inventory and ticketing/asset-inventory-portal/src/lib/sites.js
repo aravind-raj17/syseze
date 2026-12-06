@@ -36,4 +36,14 @@ export function assetsUrl(path = '/') {
   return `${SITE === 'all' ? here() : ASSETS_ORIGIN}${path}`;
 }
 
+/**
+ * Go to an inventory page. On the Service Desk the inventory lives on
+ * assets.syseze.com, so it opens there in a new tab and the Service Desk
+ * stays open; on the inventory site it is a normal in-app move.
+ */
+export function openInventory(navigate, path) {
+  if (SITE === 'ticketing') window.open(assetsUrl(path), '_blank', 'noopener');
+  else navigate(path);
+}
+
 if (typeof document !== 'undefined' && SITE !== 'all') document.title = `SysEze ${SITE_NAME}`;
