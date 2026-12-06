@@ -313,7 +313,7 @@ class ReportBuilder
         $detail->setTitle('Tickets');
         $rows = array_map(function ($t) {
             return [
-                'ref' => 'TKT-' . strtoupper(substr((string) $t['id'], 0, 6)),
+                'ref' => (string) (($t['ref'] ?? '') ?: 'TKT-' . strtoupper(substr((string) $t['id'], 0, 6))),
                 'client' => $t['_clientName'] ?? '',
                 'title' => $t['title'] ?? '',
                 'requester' => $t['requesterName'] ?? ($t['requester'] ?? ''),

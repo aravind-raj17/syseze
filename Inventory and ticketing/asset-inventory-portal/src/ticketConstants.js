@@ -139,7 +139,11 @@ export function computePriority(urgency, impact) {
 
 // Human-friendly reference derived from the Firestore id — no counter doc
 // (and no extra write permissions) needed.
+// Company ticket number (ARP-001, CMART-012…), given by the server right
+// after the ticket is created. Falls back to the old id-based reference
+// for the moment before it arrives.
 export function ticketRef(ticketOrId) {
+  if (ticketOrId && typeof ticketOrId === 'object' && ticketOrId.ref) return ticketOrId.ref;
   const id = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.id;
   return id ? `TKT-${id.slice(0, 6).toUpperCase()}` : '';
 }

@@ -161,6 +161,27 @@ final class Firebase
         }
     }
 
+    /**
+     * Atomically adds 1 to $collection/$id.$field (creating the document if
+     * needed) and returns the new value. Safe under concurrent calls.
+     */
+    public function incrementCounter(string $collection, string $id, string $field): int
+    {
+        $name = "projects/{$this->projectId}/databases/(default)/documents/{$collection}/{$id}";
+        $res = $this->http('POST', $this->docsBase() . ':commit', json_encode([
+            'writes' => [[
+                'update' => ['name' => $name, 'fields' => new \stdClass()],
+                'updateMask' => ['fieldPaths' => []],
+                'updateTransforms' => [['fieldPath' => $field, 'increment' => ['integerValue' => '1']]],
+            ]],
+        ]));
+        $v = $res['writeResults'][0]['transformResults'][0]['integerValue'] ?? null;
+        if ($v === null) {
+            throw new \RuntimeException('Counter increment returned no value.');
+        }
+        return (int) $v;
+    }
+
     /** All documents in a (small) collection. */
     public function listDocs(string $collection): array
     {

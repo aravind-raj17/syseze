@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { createTicket } from '../../lib/tickets';
-import { CATEGORY_META, TICKET_CATEGORIES, ticketRef } from '../../ticketConstants';
+import { CATEGORY_META, TICKET_CATEGORIES } from '../../ticketConstants';
+import { useTicket } from '../../hooks/useTicket';
 import Icon from '../../components/ui/Icon';
 
 const URGENCY = [
@@ -135,7 +136,7 @@ export default function PortalNewTicket() {
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Request submitted</h1>
           <p className="mt-2 text-slate-500 dark:text-slate-400">
-            Your reference is <strong className="text-slate-900 dark:text-white">{ticketRef(created)}</strong>. It has been sent to your IT technician,
+            <CreatedRef id={created} /> It has been sent to your IT technician,
             and we will email you as it progresses.
           </p>
         </div>
@@ -270,4 +271,13 @@ export default function PortalNewTicket() {
       </div>
     </form>
   );
+}
+
+// The company ticket number (e.g. ARP-014) is given by the server a moment
+// after submitting; show it as soon as it arrives.
+function CreatedRef({ id }) {
+  const { ticket } = useTicket(id);
+  return ticket?.ref
+    ? <>Your reference is <strong className="text-slate-900 dark:text-white">{ticket.ref}</strong>.</>
+    : <>Your reference number is being assigned and will be in your confirmation email.</>;
 }

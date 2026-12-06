@@ -186,6 +186,33 @@ $audit = function (string $actionName, string $actor, array $details) use ($fb):
     }
 };
 
+// Per-company ticket numbers: ARP-001, ARP-002, CMART-001 … The prefix is
+// the company's code (Companies page); the counter lives in
+// counters/{clientId}.ticketSeq and only ever goes up. Assigned once.
+$companyPrefix = function (?array $client): string {
+    $code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($client['code'] ?? '')));
+    if ($code === '') {
+        $code = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', (string) ($client['name'] ?? '')), 0, 4));
+    }
+    return $code !== '' ? substr($code, 0, 10) : 'TKT';
+};
+$assignRef = function (array $t) use ($fb, $companyPrefix): string {
+    if (!empty($t['ref'])) {
+        return (string) $t['ref'];
+    }
+    $clientId = (string) ($t['clientId'] ?? '');
+    try {
+        $client = $clientId !== '' ? $fb->getDoc('clients', $clientId) : null;
+        $n = $fb->incrementCounter('counters', $clientId !== '' ? $clientId : 'none', 'ticketSeq');
+        $ref = sprintf('%s-%03d', $companyPrefix($client), $n);
+        $fb->patchDoc('tickets', (string) $t['id'], ['ref' => $ref, 'refNumber' => $n]);
+        return $ref;
+    } catch (Throwable $e) {
+        error_log('[portal-api] assignRef: ' . $e->getMessage());
+        return ticketRef((string) $t['id']);
+    }
+};
+
 // ------------------------------------------- public: approval decided
 // Called by the approver's browser (no account). The approval id is the
 // capability; we only email once, and only about a real recorded decision.
@@ -290,7 +317,18 @@ if ($action === 'scheduled_jobs') {
     $now = time();
     $sent = 0;
     $checked = 0;
+    $numbered = 0;
     try {
+        // Give a company number to any ticket that doesn't have one yet
+        // (older tickets, or if the browser's notify call never arrived).
+        // Skips the last 10 minutes so it never races ticket creation.
+        $unnumbered = array_filter($fb->listDocs('tickets'), fn ($t) => empty($t['ref']) && tsSeconds($t['createdAt'] ?? null) < $now - 600);
+        usort($unnumbered, fn ($a, $b) => tsSeconds($a['createdAt'] ?? null) <=> tsSeconds($b['createdAt'] ?? null));
+        foreach ($unnumbered as $t) {
+            $assignRef($t);
+            $numbered++;
+        }
+
         foreach ($fb->whereEquals('tickets', 'status', 'Closed', 1000) as $t) {
             $res = RESOLUTIONS[(string) ($t['resolution'] ?? '')] ?? null;
             if (!$res || !$res[1] || !empty($t['rating'])) {
@@ -309,7 +347,7 @@ if ($action === 'scheduled_jobs') {
             if (!$requester || ($requester['role'] ?? '') !== 'client' || ($requester['active'] ?? true) === false) {
                 continue;
             }
-            $ref = ticketRef($t['id']);
+            $ref = (string) (($t['ref'] ?? '') ?: ticketRef($t['id']));
             $name = (string) (($t['requesterName'] ?? '') ?: ($requester['name'] ?? '') ?: $t['requester']);
             $tech = (string) (($t['closedByName'] ?? '') ?: ($t['assignedToName'] ?? '') ?: 'our technician');
             $url = $portal . '/portal/tickets/' . $t['id'];
@@ -330,7 +368,7 @@ if ($action === 'scheduled_jobs') {
         error_log('[portal-api] scheduled_jobs: ' . $e->getMessage());
         respond(['ok' => false, 'error' => 'Job failed.'], 500);
     }
-    respond(['ok' => true, 'feedbackDue' => $checked, 'feedbackSent' => $sent]);
+    respond(['ok' => true, 'numbered' => $numbered, 'feedbackDue' => $checked, 'feedbackSent' => $sent]);
 }
 
 if ($action === 'password_reset') {
@@ -490,7 +528,7 @@ switch ($action) {
             fail('Access denied.', 403);
         }
 
-        $ref = ticketRef($ticketId);
+        $ref = $assignRef($t);
         $company = $clientName($t['clientId'] ?? null);
         $staffUrl = $portal . '/tickets/' . $ticketId;
         $clientUrl = $portal . '/portal/tickets/' . $ticketId;
