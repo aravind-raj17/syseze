@@ -578,7 +578,7 @@ if ($action === 'scheduled_jobs') {
 }
 
 // ---------------------------------------------- public: read the mailbox
-// Called every 5 minutes by GitHub Actions (portal-mail-poll.yml) and by the
+// Called every 5 minutes by a Hostinger cron job (see README) and by the
 // "Check now" button. Takes no input and only processes new, unread email
 // that arrived after the feature was switched on. Each email becomes either
 // a reply on the ticket named in its subject ([ARP-012]) or a new ticket in

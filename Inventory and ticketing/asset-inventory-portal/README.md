@@ -240,7 +240,15 @@ The sponsor's approval email and page show the request **exactly as the user wro
 
 ### Tickets from email
 
-People can raise and follow up tickets just by emailing **itsupport@**. An admin turns this on in **Settings → Tickets from email** and enters the mailbox address. The server reads the mailbox **every 5 minutes** (`portal-mail-poll.yml`). **Check mailbox now** runs a check straight away.
+People can raise and follow up tickets just by emailing **itsupport@**. An admin turns this on in **Settings → Tickets from email** and enters the mailbox address. A **Hostinger cron job** reads the mailbox every 5 minutes (see below). **Check mailbox now** runs a check straight away.
+
+**Cron job (Hostinger hPanel → Advanced → Cron Jobs → Custom, every 5 minutes):**
+
+```
+curl -s -X POST -H 'Content-Type: application/json' -d '{}' 'https://tickets.syseze.com/api/index.php?action=mail_poll' > /dev/null
+```
+
+If it stops running, Settings → Tickets from email shows an old “Last checked” time.
 
 - **New email → new ticket in Triage.** It is accepted if the sender has a portal login for a company, or their email domain is listed under **Email domains** on a company (Companies → Edit). The ticket's source is **Email**. The usual technician is assigned, and both the technician and the sender get the normal emails.
 - **Reply → added to the ticket.** The reference in the subject, e.g. `[ARP-012]`, picks the ticket. The reply is accepted from:
@@ -382,7 +390,6 @@ Inventory and ticketing/
 | `deploy-server-config.yml` | Writes the server `.env` and service-account file from GitHub Secrets, and publishes `firestore.rules` |
 | `deploy-monthly-report.yml` | Uploads the monthly report script |
 | `portal-scheduled-jobs.yml` | Every hour, calls `scheduled_jobs`. You can also run it by hand from the Actions tab. |
-| `portal-mail-poll.yml` | Every 5 minutes, calls `mail_poll` (Tickets from email). GitHub sometimes runs it a few minutes late. |
 
 **GitHub Secrets and variables** (names only; the values are never in the repo):
 
@@ -632,5 +639,6 @@ To open them: **Administration → Sign-in logs** (on either site).
   - Give the Entra ID app the **Mail.ReadWrite** application permission and grant admin consent.
   - Include itsupport@ in the access policy.
   - Add each company's **Email domains**.
+  - Add the Hostinger **cron job** for `mail_poll`, every 5 minutes.
   - Turn it on in **Settings → Tickets from email**.
 - [ ] Confirm the Hostinger **cron job** for `monthly-report.php` runs on the 1st of each month.

@@ -8,7 +8,7 @@ import { useToast } from './ui/Toast';
 // Settings → "Tickets from email" (admins). Emails to the IT support mailbox
 // become tickets (from company users or a company's email domains) and
 // replies with [REF] in the subject are added to that ticket. The server
-// reads the mailbox every 5 minutes.
+// reads the mailbox every 5 minutes (Hostinger cron job calling mail_poll).
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
