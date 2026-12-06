@@ -125,7 +125,7 @@ export default function ApprovalPanel({ ticket, approvals, client, highlight, st
     setOpen(true);
   };
 
-  const lastToken = useRef(startToken);
+  const lastToken = useRef(0);
   useEffect(() => {
     if (startToken && startToken !== lastToken.current) {
       lastToken.current = startToken;

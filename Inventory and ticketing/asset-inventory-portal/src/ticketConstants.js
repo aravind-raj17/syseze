@@ -1,10 +1,12 @@
 // Ticket type is decided by the technician during triage, never by the
 // requester. Client tickets arrive with type null ("needs triage").
-// Standard requests need a business sponsor's approval before work starts.
+// Only Standard requests and Standard access service requests need a
+// business sponsor's approval; the other types never show approvals.
 export const TICKET_TYPE_INFO = [
   { key: 'Incident', label: 'Incident', icon: 'alert', hint: 'Something is broken or not working as it should.', tone: 'red' },
   { key: 'Problem', label: 'Problem', icon: 'search', hint: 'The root cause behind repeated or widespread incidents.', tone: 'amber' },
   { key: 'Standard', label: 'Standard request', icon: 'shield', hint: 'A request that needs the business sponsor’s approval first.', tone: 'fuchsia', needsApproval: true },
+  { key: 'Standard Access', label: 'Standard access service request', icon: 'key', hint: 'Access to a system, application, shared folder or mailbox — needs the business sponsor’s approval.', tone: 'fuchsia', needsApproval: true },
   { key: 'Pre-approved', label: 'Pre-approved request', icon: 'check', hint: 'Routine request that is already allowed — no approval needed.', tone: 'emerald' },
 ];
 export const TICKET_TYPES = TICKET_TYPE_INFO.map((t) => t.key);

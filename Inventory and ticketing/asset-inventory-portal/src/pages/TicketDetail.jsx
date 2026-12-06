@@ -11,7 +11,6 @@ import { addComment, assignTicket, closeTicket, setTicketType, deleteComment, up
 import { syncTicketWithApproval } from '../lib/approvals';
 import { PERMISSIONS } from '../roleConstants';
 import {
-  APPROVAL_HINT_CATEGORIES,
   IMPACT_LEVELS,
   REQUEST_SOURCES,
   TICKET_CATEGORIES,
@@ -246,13 +245,16 @@ export default function TicketDetail() {
             </SidebarField>
           </div>
 
-          <ApprovalPanel
-            ticket={ticket}
-            approvals={approvals}
-            client={client}
-            highlight={typeInfo(ticket.type)?.needsApproval || (untriaged && APPROVAL_HINT_CATEGORIES.includes(ticket.category))}
-            startToken={approvalStart}
-          />
+          {/* Approvals only exist for types that need sign-off (or tickets that already have one). */}
+          {((!untriaged && typeInfo(ticket.type)?.needsApproval) || approvals.length > 0) && (
+            <ApprovalPanel
+              ticket={ticket}
+              approvals={approvals}
+              client={client}
+              highlight
+              startToken={approvalStart}
+            />
+          )}
 
           {ticket.rating ? (
             <div className="card flex flex-col gap-2 p-5">
