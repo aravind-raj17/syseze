@@ -230,23 +230,11 @@ service cloud.firestore {
     }
 
     // ---------- approvals ----------
-    // approvals/{token}: the 48-hex-char id is the approver's one-time
-    // capability. Anyone with it can read that one request and record a
-    // single approve/reject decision before it expires; nothing else.
-    function publicDecisionOk() {
-      let d = request.resource.data;
-      return resource.data.status == 'pending'
-        && request.time < resource.data.expiresAt
-        && changedKeys().hasOnly(['status', 'decidedAt', 'decisionComment', 'decidedByName'])
-        && d.status in ['approved', 'rejected']
-        && d.decidedAt == request.time
-        && d.decisionComment is string && d.decisionComment.size() <= 1000
-        && d.decidedByName is string && d.decidedByName.size() <= 120;
-    }
-
+    // Sponsors decide through the server API (approval_view/approval_decide)
+    // using a secret key from their email; only its hash is stored, in
+    // approvalKeys, which no browser can read. Staff may only cancel.
     match /approvals/{token} {
-      allow get: if true;
-      allow list: if isStaff();
+      allow get, list: if isStaff();
       // Separation of duties: the approver can't be the technician asking or
       // the person who raised the ticket.
       allow create: if isStaff()
@@ -256,8 +244,14 @@ service cloud.firestore {
         && request.resource.data.approverEmail.lower() != myEmail().lower()
         && request.resource.data.approverEmail.lower()
           != get(/databases/$(database)/documents/tickets/$(request.resource.data.ticketId)).data.get('requester', '').lower();
-      allow update: if isStaff() || publicDecisionOk();
+      allow update: if isStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'cancelled'
+        && changedKeys().hasOnly(['status', 'decidedAt', 'decisionComment']);
       allow delete: if isAdmin();
+    }
+    match /approvalKeys/{id} {
+      allow read, write: if false;
     }
 
     // ---------- daily tasks ----------

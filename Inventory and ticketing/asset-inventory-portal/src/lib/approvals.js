@@ -1,5 +1,4 @@
-import { ticketingUrl } from './sites';
-import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { callApi } from './api';
 import { addComment, updateTicketFields } from './tickets';
@@ -7,12 +6,11 @@ import { ticketRef } from '../ticketConstants';
 
 // Approval requests (e.g. "replace laptop battery — MYR 280").
 //
-// approvals/{token}: the document id is a 32-char random secret and doubles
-// as the approver's one-time capability. The approver needs no account: the
-// public /approve/:token page can `get` that single doc and record a decision
-// (rules allow only pending → approved/rejected, before expiry, touching only
-// the decision fields). Staff see every approval; nobody can `list` them
-// without being signed-in staff.
+// approvals/{id}: staff see and create them, and may only cancel. The
+// approver's link (/approve/<id>.<key>) carries a secret key that the server
+// emails; only its hash is stored, so staff can't use a link they never
+// received. The approver needs no account: the /approve page reads and
+// decides through the server API (approval_view / approval_decide).
 
 const APPROVAL_TTL_DAYS = 14;
 
@@ -22,8 +20,13 @@ function randomToken() {
   return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function approvalUrl(token) {
-  return ticketingUrl(`/approve/${token}`);
+/**
+ * A fresh approver link for a staff member to send by hand (when the email
+ * failed). The server records on the ticket who took it.
+ */
+export async function getApprovalLink(approvalId) {
+  const res = await callApi('approval_link', { approvalId });
+  return res.url;
 }
 
 export function subscribeTicketApprovals(ticketId, onData) {
@@ -141,21 +144,23 @@ export async function cancelApproval(approval, byEmail) {
 // --- Public approver page -------------------------------------------------
 
 export async function getApprovalPublic(token) {
-  if (!/^[a-f0-9]{48}$/.test(token || '')) return null;
-  const snap = await getDoc(doc(db, 'approvals', token));
-  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  if (!/^[a-f0-9]{48}\.[a-f0-9]{32}$/.test(token || '')) return null;
+  try {
+    const res = await callApi('approval_view', { token }, { auth: false });
+    return res.approval;
+  } catch (err) {
+    if (err.status === 404) return null;
+    throw err;
+  }
 }
 
 export async function decideApproval(token, decision, comment, decidedByName) {
-  await updateDoc(doc(db, 'approvals', token), {
-    status: decision,
-    decidedAt: serverTimestamp(),
-    decisionComment: (comment || '').slice(0, 1000),
-    decidedByName: (decidedByName || '').slice(0, 120),
-  });
-  // Lets the server email the technician; it re-reads the doc itself, so
-  // this call can't be abused to send arbitrary mail.
-  callApi('notify', { event: 'approval_decided', approvalId: token }, { auth: false }).catch(() => {});
+  await callApi('approval_decide', {
+    token,
+    decision,
+    comment: (comment || '').slice(0, 1000),
+    name: (decidedByName || '').slice(0, 120),
+  }, { auth: false });
 }
 
 // When staff open a ticket whose approval has been decided, bring the

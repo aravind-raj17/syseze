@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
-import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
+import { cancelApproval, createApproval, getApprovalLink, resendApproval } from '../../lib/approvals';
 import { approvalCost, isOpenStatus, ticketRef, typeLabel } from '../../ticketConstants';
 import Modal from '../ui/Modal';
 import Icon from '../ui/Icon';
@@ -23,12 +23,12 @@ export function money(amount, currency) {
   }
 }
 
-function mailtoFor(a) {
+function mailtoFor(a, url) {
   const cost = approvalCost(a);
   const subject = `Approval needed: ${a.requestType ? `${a.requestType} — ` : ''}${a.item}${cost ? ` (${cost})` : ''} [${a.ticketRef}]`;
   const body = `Hi ${a.approverName},\n\nPlease review and approve or reject the following request:\n\n` +
     `${a.requestType ? `Type: ${a.requestType}\n` : ''}What: ${a.item}\n${cost ? `Cost: ${cost}\n` : ''}Ticket: ${a.ticketRef} — ${a.ticketTitle}\n` +
-    `${a.notes ? `Notes: ${a.notes}\n` : ''}\nApprove or reject here (no login needed):\n${approvalUrl(a.id)}\n\nThank you,\n${a.requestedByName}`;
+    `${a.notes ? `Notes: ${a.notes}\n` : ''}\nApprove or reject here (no login needed):\n${url}\n\nThank you,\n${a.requestedByName}`;
   return `mailto:${a.approverEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
@@ -121,6 +121,14 @@ export function ApprovalSender({ ticket, client, typeKey, beforeSend, sendLabel 
 // Shown only if the automatic email could not be sent.
 export function ApprovalFallbackModal({ fallback, onClose }) {
   const toast = useToast();
+  const [url, setUrl] = useState('');
+  const [linkError, setLinkError] = useState('');
+  useEffect(() => {
+    setUrl('');
+    setLinkError('');
+    if (!fallback?.id) return;
+    getApprovalLink(fallback.id).then(setUrl).catch((err) => setLinkError(err.message));
+  }, [fallback?.id]);
   const copy = async (text) => {
     try { await navigator.clipboard.writeText(text); toast('Link copied to clipboard.'); } catch { window.prompt('Copy this link:', text); }
   };
@@ -136,10 +144,12 @@ export function ApprovalFallbackModal({ fallback, onClose }) {
         <div className="flex flex-col gap-3 text-sm">
           <p className="text-slate-600 dark:text-slate-300">Send this link to <strong>{fallback.approverEmail}</strong>. They can approve or reject without logging in.</p>
           <div className="flex gap-2">
-            <input readOnly className="input font-mono text-xs" value={approvalUrl(fallback.id)} onFocus={(e) => e.target.select()} />
-            <button type="button" className="btn btn-secondary" onClick={() => copy(approvalUrl(fallback.id))}><Icon name="copy" className="h-4 w-4" /></button>
+            <input readOnly className="input font-mono text-xs" value={url || (linkError ? '' : 'Getting the link…')} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn btn-secondary" disabled={!url} onClick={() => copy(url)}><Icon name="copy" className="h-4 w-4" /></button>
           </div>
-          <a className="btn btn-primary self-start" href={mailtoFor(fallback)}><Icon name="mail" className="h-4 w-4" /> Open in my email app</a>
+          {linkError && <p className="text-xs text-red-600">Could not get the link: {linkError}</p>}
+          {url && <a className="btn btn-primary self-start" href={mailtoFor(fallback, url)}><Icon name="mail" className="h-4 w-4" /> Open in my email app</a>}
+          <p className="text-xs text-slate-400">Taking the link is noted on the ticket.</p>
           {fallback.reason && <p className="text-xs text-slate-400">Server message: {fallback.reason}</p>}
         </div>
       )}
@@ -158,6 +168,15 @@ export default function ApprovalPanel({ ticket, approvals, client, onFallback })
       toast('Link copied to clipboard.');
     } catch {
       window.prompt('Copy this link:', text);
+    }
+  };
+
+  // A link with a fresh secret key, from the server (noted on the ticket).
+  const withLink = async (a, then) => {
+    try {
+      then(await getApprovalLink(a.id));
+    } catch (err) {
+      toast(`Could not get the link (${err.message}).`, 'error');
     }
   };
 
@@ -220,8 +239,8 @@ export default function ApprovalPanel({ ticket, approvals, client, onFallback })
           {a.status === 'pending' && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => resend(a)}><Icon name="mail" className="h-3.5 w-3.5" /> Resend</button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => copy(approvalUrl(a.id))}><Icon name="copy" className="h-3.5 w-3.5" /> Copy link</button>
-              <a className="btn btn-ghost btn-sm" href={mailtoFor(a)}><Icon name="send" className="h-3.5 w-3.5" /> Email app</a>
+              <button type="button" className="btn btn-ghost btn-sm" title="A new link is created and noted on the ticket" onClick={() => withLink(a, (url) => copy(url))}><Icon name="copy" className="h-3.5 w-3.5" /> Copy link</button>
+              <button type="button" className="btn btn-ghost btn-sm" title="A new link is created and noted on the ticket" onClick={() => withLink(a, (url) => { window.location.href = mailtoFor(a, url); })}><Icon name="send" className="h-3.5 w-3.5" /> Email app</button>
               <button type="button" className="btn btn-ghost btn-sm text-red-600" onClick={() => cancelApproval(a, me.email)}>Cancel</button>
             </div>
           )}

@@ -218,22 +218,87 @@ $assignRef = function (array $t) use ($fb, $companyPrefix): string {
     }
 };
 
-// ------------------------------------------- public: approval decided
-// Called by the approver's browser (no account). The approval id is the
-// capability; we only email once, and only about a real recorded decision.
-if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
+// ------------------------------------------- approval links (sponsors)
+// The approver's link is /approve/<approvalId>.<key>. The approval id is
+// visible to staff, but the key is only ever emailed (or handed to a staff
+// member through the audited approval_link action); we store only its
+// SHA-256 in approvalKeys, which no browser can read. Decisions are recorded
+// here on the server, never by the browser writing Firestore.
+$approvalKey = function (string $id) use ($fb): string {
+    $k = bin2hex(random_bytes(16));
+    $doc = $fb->getDoc('approvalKeys', $id);
+    $hashes = array_slice(array_values(array_filter((array) ($doc['hashes'] ?? []), 'is_string')), -4);
+    $hashes[] = hash('sha256', $k);
+    $doc ? $fb->patchDoc('approvalKeys', $id, ['hashes' => $hashes]) : $fb->createDoc('approvalKeys', $id, ['hashes' => $hashes, 'createdAt' => Firebase::now()]);
+    return $id . '.' . $k;
+};
+$approvalFromToken = function (string $token) use ($fb): ?array {
+    if (!preg_match('/^([a-f0-9]{48})\.([a-f0-9]{32})$/', $token, $m)) {
+        return null;
+    }
+    $keys = $fb->getDoc('approvalKeys', $m[1]);
+    $hash = hash('sha256', $m[2]);
+    foreach ((array) ($keys['hashes'] ?? []) as $h) {
+        if (is_string($h) && hash_equals($h, $hash)) {
+            $a = $fb->getDoc('approvals', $m[1]);
+            return $a ? $a + ['id' => $m[1]] : null;
+        }
+    }
+    return null;
+};
+
+// Public: what the approver sees on /approve/<token>.
+if ($action === 'approval_view') {
+    if (!RateLimit::hit('approval_view', $ip, 60, 600)) {
+        fail('Too many requests.', 429);
+    }
+    $a = $approvalFromToken((string) ($body['token'] ?? ''));
+    if (!$a) {
+        fail('Not found.', 404);
+    }
+    $out = [];
+    foreach (['status', 'item', 'requestType', 'ticketRef', 'ticketTitle', 'ticketDescription', 'clientName', 'requesterName', 'requestedByName', 'approverName', 'notes', 'costText', 'amount', 'currency', 'decidedByName', 'decisionComment'] as $k) {
+        if (array_key_exists($k, $a)) {
+            $out[$k] = $a[$k];
+        }
+    }
+    $out['expiresAtMs'] = tsSeconds($a['expiresAt'] ?? null) * 1000;
+    respond(['ok' => true, 'approval' => $out]);
+}
+
+// Public: the approver records their decision; then the ticket is updated
+// and everyone is told. Only once, only while pending and not expired.
+if ($action === 'approval_decide') {
     if (!RateLimit::hit('approval', $ip, 20, 600)) {
         fail('Too many requests.', 429);
     }
-    $id = (string) ($body['approvalId'] ?? '');
-    if (!preg_match('/^[a-f0-9]{48}$/', $id)) {
+    $a = $approvalFromToken((string) ($body['token'] ?? ''));
+    if (!$a) {
         fail('Not found.', 404);
     }
-    $a = $fb->getDoc('approvals', $id);
-    if (!$a || !in_array($a['status'] ?? '', ['approved', 'rejected'], true) || !empty($a['notifiedAt'])) {
-        respond(['ok' => true, 'sent' => 0]);
+    $id = (string) $a['id'];
+    $decision = (string) ($body['decision'] ?? '');
+    if (!in_array($decision, ['approved', 'rejected'], true)) {
+        fail('Choose approve or reject.');
     }
-    $fb->patchDoc('approvals', $id, ['notifiedAt' => Firebase::now()]);
+    if (($a['status'] ?? '') !== 'pending' || tsSeconds($a['expiresAt'] ?? null) < time()) {
+        fail('This request has already been decided, cancelled or has expired.', 409);
+    }
+    $comment = mb_substr(trim((string) ($body['comment'] ?? '')), 0, 1000);
+    if ($decision === 'rejected' && $comment === '') {
+        fail('Please add a short reason.');
+    }
+    $fb->patchDoc('approvals', $id, [
+        'status' => $decision,
+        'decidedAt' => Firebase::now(),
+        'decisionComment' => $comment,
+        'decidedByName' => mb_substr(trim((string) ($body['name'] ?? '')), 0, 120),
+        'decidedIp' => $ip,
+        'decidedUserAgent' => mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 300),
+        'notifiedAt' => Firebase::now(),
+    ]);
+    $fb->deleteDoc('approvalKeys', $id);
+    $a = $fb->getDoc('approvals', $id) ?? [];
     $ticket = $fb->getDoc('tickets', (string) ($a['ticketId'] ?? ''));
     $decider = (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver'));
 
@@ -800,7 +865,7 @@ switch ($action) {
         if ($approverEmail === strtolower((string) ($tk['requester'] ?? '')) || $approverEmail === strtolower((string) ($a['requestedBy'] ?? ''))) {
             fail('The approver must be someone other than the person who raised the request.', 422);
         }
-        $url = $portal . '/approve/' . $id;
+        $url = $portal . '/approve/' . $approvalKey($id);
         $cost = approvalCost($a);
         $type = (string) (($a['requestType'] ?? '') ?: 'Approval');
         $forWho = trim((string) ($a['requesterName'] ?? '') . (!empty($a['clientName']) ? ", {$a['clientName']}" : ''), ', ');
@@ -861,7 +926,11 @@ switch ($action) {
             fail('User not found.', 404);
         }
         // Technicians/helpdesk may only reset client users; admins anyone.
-        if (!$callerIsAdmin && !in_array($target['role'] ?? '', COMPANY_ROLES, true)) {
+        // Company managers can see their company's inventory, so only admins
+        // and technicians (who already have inventory access) may reset them.
+        $targetRole = (string) ($target['role'] ?? '');
+        $callerTech = in_array($caller['role'] ?? '', ['agent', 'standard'], true);
+        if (!$callerIsAdmin && !($targetRole === 'client' || ($targetRole === 'manager' && $callerTech))) {
             fail('Only an administrator can reset a staff password.', 403);
         }
         $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -993,6 +1062,37 @@ switch ($action) {
         }
         $audit($disabled ? 'user.login_disabled' : 'user.login_enabled', $callerEmail, ['uid' => $uid]);
         respond(['ok' => true]);
+    }
+
+    // ------------------------------------------------------- approval_link
+    // A staff member needs the approver's link to send it themselves (the
+    // email failed). They get a fresh link; it is recorded on the ticket so
+    // nobody can quietly approve their own request with it.
+    case 'approval_link': {
+        if (!$callerIsStaff) {
+            fail('Access denied.', 403);
+        }
+        $id = (string) ($body['approvalId'] ?? '');
+        $a = preg_match('/^[a-f0-9]{48}$/', $id) ? $fb->getDoc('approvals', $id) : null;
+        if (!$a || ($a['status'] ?? '') !== 'pending') {
+            fail('This approval is no longer waiting for a decision.', 409);
+        }
+        $url = $portal . '/approve/' . $approvalKey($id);
+        $audit('approval.link_shared', $callerEmail, ['approvalId' => $id, 'ticketId' => $a['ticketId'] ?? '']);
+        try {
+            $fb->addDoc('ticketComments', [
+                'ticketId' => (string) ($a['ticketId'] ?? ''),
+                'type' => 'system',
+                'content' => 'Approval link for "' . ($a['item'] ?? '') . '" copied by ' . (($caller['name'] ?? '') ?: $callerEmail) . ' to send to ' . ($a['approverName'] ?? 'the approver') . ' manually.',
+                'authorEmail' => 'system',
+                'authorName' => 'SysEze Service Desk',
+                'visibility' => 'internal',
+                'createdAt' => Firebase::now(),
+            ]);
+        } catch (Throwable $e) {
+            error_log('[portal-api] approval_link comment: ' . $e->getMessage());
+        }
+        respond(['ok' => true, 'url' => $url]);
     }
 
     // ---------------------------------------------------------- log_signin

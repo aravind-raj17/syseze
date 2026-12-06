@@ -70,7 +70,7 @@ export default function UserManagement() {
 
   // Technicians/helpdesk may reset client passwords only; admins anyone but
   // themselves (use My account for that).
-  const canResetFor = (u) => u.id !== currentUser.uid && (canManage || roleHasCompany(normalizeRole(u.role)));
+  const canResetFor = (u) => u.id !== currentUser.uid && (canManage || normalizeRole(u.role) === 'client' || (normalizeRole(u.role) === 'manager' && can(PERMISSIONS.INVENTORY)));
 
   const activeClients = clients.filter((c) => c.active !== false);
   const chosenCompany = (u) => companyFor[u.id] ?? (activeClients.some((c) => c.id === u.suggestedClientId) ? u.suggestedClientId : '');

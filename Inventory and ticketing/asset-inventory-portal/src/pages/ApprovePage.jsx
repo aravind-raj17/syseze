@@ -6,8 +6,8 @@ import Icon from '../components/ui/Icon';
 import { approvalCost } from '../ticketConstants';
 
 // Public page linked from the approval email's Approve / Reject buttons.
-// The unguessable token in the URL is the only credential (no login); the
-// Firestore rules let it record exactly one decision before it expires.
+// The token in the URL (approval id + secret key) is the only credential
+// (no login); the server records exactly one decision before it expires.
 // The button pressed in the email arrives as ?d=approve|reject and is
 // pre-selected, so the sponsor only has to confirm. (A confirm tap is
 // needed because email security scanners open every link in a message —
@@ -32,7 +32,7 @@ export default function ApprovePage() {
       .catch(() => setApproval(null));
   }, [token]);
 
-  const expired = approval?.expiresAt?.toMillis && approval.expiresAt.toMillis() < Date.now();
+  const expired = !!approval?.expiresAtMs && approval.expiresAtMs < Date.now();
   const cost = approval ? approvalCost(approval) : '';
 
   const confirm = async () => {
@@ -45,8 +45,8 @@ export default function ApprovePage() {
     try {
       await decideApproval(token, mode, comment, name);
       setDone(mode);
-    } catch {
-      setError('This request could not be updated. It may already have been decided, cancelled or expired.');
+    } catch (err) {
+      setError(err?.status === 409 || err?.status === 404 ? 'This request could not be updated. It may already have been decided, cancelled or expired.' : (err?.message || 'Something went wrong. Please try again.'));
     } finally {
       setBusy(false);
     }
