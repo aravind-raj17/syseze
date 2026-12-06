@@ -164,8 +164,22 @@ export async function syncTicketWithApproval(ticket, approvals, byEmail) {
   const latest = approvals.find((a) => a.status !== 'cancelled');
   if (!latest || latest.status === 'pending') return;
   if (ticket.approvalStatus === latest.status) return;
-  const patch = { approvalStatus: latest.status, approvalDecidedBy: latest.decidedByName || latest.approverName || '' };
-  if (ticket.status === 'Awaiting Approval') patch.status = 'Processing';
+  const decider = latest.decidedByName || latest.approverName || '';
+  const patch = { approvalStatus: latest.status, approvalDecidedBy: decider };
+  const open = !['Solved', 'Closed'].includes(ticket.status);
+  if (latest.status === 'rejected' && open) {
+    // Backup for the server: a rejected request closes the ticket as Rejected.
+    Object.assign(patch, {
+      status: 'Closed',
+      resolution: 'rejected',
+      resolutionNote: `Rejected by ${decider} (business sponsor).${latest.decisionComment ? ` Reason: ${latest.decisionComment}` : ''}`,
+      closedAt: serverTimestamp(),
+      solvedAt: ticket.solvedAt || serverTimestamp(),
+      closedBy: 'approval',
+      closedByName: decider,
+      closeNotifiedAt: serverTimestamp(),
+    });
+  } else if (ticket.status === 'Awaiting Approval') patch.status = 'Processing';
   await updateTicketFields(ticket.id, patch, byEmail, { silent: true });
   await addComment(ticket.id, {
     type: 'system',

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { useUsers } from '../../hooks/useUsers';
 import { approvalUrl, cancelApproval, createApproval, resendApproval } from '../../lib/approvals';
-import { approvalCost, ticketRef, typeLabel } from '../../ticketConstants';
+import { approvalCost, isOpenStatus, ticketRef, typeLabel } from '../../ticketConstants';
 import Modal from '../ui/Modal';
 import Icon from '../ui/Icon';
 import { useToast } from '../ui/Toast';
@@ -172,7 +172,8 @@ export default function ApprovalPanel({ ticket, approvals, client, onFallback })
 
   const hasPending = approvals.some((a) => a.status === 'pending');
   const hasApproved = approvals.some((a) => a.status === 'approved');
-  const showSender = !hasPending && (asking || (!hasApproved && approvals.length === 0));
+  const ticketOpen = isOpenStatus(ticket.status);
+  const showSender = ticketOpen && !hasPending && (asking || (!hasApproved && approvals.length === 0));
 
   return (
     <div className={`card flex flex-col gap-3 p-5 ${approvals.length === 0 ? 'ring-2 ring-fuchsia-200 dark:ring-fuchsia-500/30' : ''}`}>
@@ -180,7 +181,7 @@ export default function ApprovalPanel({ ticket, approvals, client, onFallback })
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
           <Icon name="approval" className="h-4 w-4 text-fuchsia-500" /> Business sponsor approval
         </p>
-        {!hasPending && !showSender && (
+        {ticketOpen && !hasPending && !showSender && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAsking(true)}>
             <Icon name="plus" className="h-3.5 w-3.5" /> Ask again
           </button>

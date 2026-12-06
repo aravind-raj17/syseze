@@ -240,7 +240,24 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
             'approvalDecidedBy' => $decider,
             'updatedAt' => Firebase::now(),
         ];
-        if (($ticket['status'] ?? '') === 'Awaiting Approval') {
+        $reason = trim((string) ($a['decisionComment'] ?? ''));
+        $ticketOpen = !in_array($ticket['status'] ?? '', ['Solved', 'Closed'], true);
+        if ($a['status'] === 'rejected' && $ticketOpen) {
+            // A rejected request is finished: close the ticket as Rejected.
+            // The requester is told below, so no separate closure email.
+            $patch += [
+                'status' => 'Closed',
+                'resolution' => 'rejected',
+                'resolutionNote' => "Rejected by {$decider} (business sponsor)." . ($reason !== '' ? " Reason: {$reason}" : ''),
+                'closedAt' => Firebase::now(),
+                'closedBy' => 'approval',
+                'closedByName' => $decider,
+                'closeNotifiedAt' => Firebase::now(),
+            ];
+            if (empty($ticket['solvedAt'])) {
+                $patch['solvedAt'] = Firebase::now();
+            }
+        } elseif (($ticket['status'] ?? '') === 'Awaiting Approval') {
             $patch['status'] = 'Processing';
         }
         try {
@@ -250,7 +267,7 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
                 'type' => 'system',
                 'content' => $a['status'] === 'approved'
                     ? "Approval granted by {$decider} for \"{$a['item']}\". Your technician will now go ahead."
-                    : "{$decider} did not approve \"{$a['item']}\". Your technician will be in touch about next steps.",
+                    : "{$decider} rejected this request" . ($reason !== '' ? " — \"{$reason}\"" : '') . '. The ticket is closed as Rejected.',
                 'authorEmail' => 'system',
                 'authorName' => 'SysEze Service Desk',
                 'visibility' => 'public',
@@ -270,12 +287,11 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
             continue;
         }
         $html = Mail::render([
-            'heading' => $approved ? 'Approval granted ✅' : 'Approval rejected',
-            'intro' => (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver')) . ($approved ? ' approved ' : ' rejected ') . 'the request below.',
+            'heading' => $approved ? 'Approval granted ✅' : 'Approval rejected — ticket closed',
+            'intro' => (($a['decidedByName'] ?? '') ?: ($a['approverName'] ?? 'The approver')) . ($approved ? ' approved the request below. You can go ahead.' : ' rejected the request below, so the ticket has been closed as Rejected. No further work is needed.'),
             'rows' => [
                 'Request type' => (string) ($a['requestType'] ?? ''),
                 'Item' => (string) $a['item'],
-                'Cost' => approvalCost($a) ?: 'No cost',
                 'Ticket' => ($a['ticketRef'] ?? '') . ' — ' . ($a['ticketTitle'] ?? ''),
                 'Company' => (string) ($a['clientName'] ?? ''),
             ],
@@ -289,12 +305,13 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
     if ($ticket && $reqUser && ($reqUser['role'] ?? '') === 'client' && ($reqUser['active'] ?? true) !== false) {
         $reqEmail = strtolower((string) ($ticket['requester'] ?? $reqUser['email'] ?? ''));
         $reqName = (string) (($ticket['requesterName'] ?? '') ?: ($reqUser['name'] ?? ''));
-        $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Update on your request'), Mail::render([
-            'heading' => $approved ? 'Your request has been approved' : 'Your request was not approved',
+        $sent += $safeSend($reqEmail, $reqName, '[' . ($a['ticketRef'] ?? '') . '] ' . ($approved ? 'Approved — work is going ahead' : 'Rejected: ' . ($a['ticketTitle'] ?? '')), Mail::render([
+            'heading' => $approved ? 'Your request has been approved' : 'Your request was rejected',
             'intro' => "Hi {$reqName},\n" . ($approved
-                ? "{$decider} approved the item below, so your technician will now go ahead. Your ticket is back in progress."
-                : "{$decider} did not approve the item below. Your technician will contact you about the next steps."),
-            'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Item' => (string) $a['item'], 'Decision' => $approved ? 'Approved' : 'Not approved'],
+                ? "{$decider} approved your request, so your technician will now go ahead. Your ticket is back in progress."
+                : "{$decider} (business sponsor) rejected your request, so the ticket has been closed. If you think this is a mistake, please speak to {$decider}."),
+            'rows' => ['Reference' => (string) ($a['ticketRef'] ?? ''), 'Request' => (string) ($a['ticketTitle'] ?? ''), 'Decision' => $approved ? 'Approved' : 'Rejected', 'Status' => $approved ? 'In progress' : 'Closed — Rejected'],
+            'quote' => $approved ? '' : (string) ($a['decisionComment'] ?? ''),
             'button' => ['label' => 'View your ticket', 'url' => $portal . '/portal/tickets/' . $ticket['id']],
         ])) ? 1 : 0;
     }
