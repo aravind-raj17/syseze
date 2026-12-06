@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { requestPasswordReset } from '../lib/api';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -76,7 +77,7 @@ export function AuthProvider({ children }) {
   }, []);
   const logout = useCallback(() => signOut(auth), []);
   const clearDeactivatedNotice = useCallback(() => setDeactivatedNotice(false), []);
-  const resetPassword = useCallback((email) => sendPasswordResetEmail(auth, email), []);
+  const resetPassword = useCallback((email) => requestPasswordReset(email, () => sendPasswordResetEmail(auth, email)), []);
 
   const value = useMemo(() => {
     // Fails closed: unknown/missing role → 'pending' (no access).

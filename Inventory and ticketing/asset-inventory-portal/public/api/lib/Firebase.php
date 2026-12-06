@@ -196,6 +196,26 @@ final class Firebase
         return (string) $res['localId'];
     }
 
+    /**
+     * Creates a password-reset code for $email without Firebase sending its
+     * own email. Returns the oobCode, or null if no such account exists.
+     */
+    public function passwordResetCode(string $email): ?string
+    {
+        try {
+            $res = $this->http('POST', "https://identitytoolkit.googleapis.com/v1/projects/{$this->projectId}/accounts:sendOobCode", json_encode([
+                'requestType' => 'PASSWORD_RESET', 'email' => $email, 'returnOobLink' => true,
+            ]));
+        } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'EMAIL_NOT_FOUND') || str_contains($e->getMessage(), 'USER_NOT_FOUND')) {
+                return null;
+            }
+            throw $e;
+        }
+        parse_str((string) parse_url((string) ($res['oobLink'] ?? ''), PHP_URL_QUERY), $q);
+        return isset($q['oobCode']) && is_string($q['oobCode']) ? $q['oobCode'] : null;
+    }
+
     public function deleteAuthUser(string $uid): void
     {
         $this->http('POST', "https://identitytoolkit.googleapis.com/v1/projects/{$this->projectId}/accounts:delete", json_encode(['localId' => $uid]));

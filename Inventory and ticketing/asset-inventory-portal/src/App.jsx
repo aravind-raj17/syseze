@@ -6,6 +6,7 @@ import IdleLogoutWatcher from './auth/IdleLogoutWatcher';
 import Login from './auth/Login';
 import Register from './auth/Register';
 import ForgotPassword from './auth/ForgotPassword';
+import ResetPassword from './auth/ResetPassword';
 import StaffShell from './components/layout/StaffShell';
 import ClientShell from './components/layout/ClientShell';
 import { ToastProvider } from './components/ui/Toast';
@@ -63,6 +64,7 @@ export default function App() {
           {/* Public */}
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/register" element={T(<Register />)} />
           <Route path="/register/:token" element={T(<Register />)} />
           <Route path="/approve/:token" element={T(<ApprovePage />)} />

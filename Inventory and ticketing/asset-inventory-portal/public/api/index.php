@@ -79,6 +79,7 @@ if ($action === 'health') {
         'emailVia' => Config::graphConfigured() ? 'microsoft365' : (Config::smtpConfigured() ? 'smtp' : null),
         'admin' => Config::serviceAccountPath() !== null && Config::vendorAutoload() !== null,
         'adminReport' => (bool) Config::env('ADMIN_REPORT_EMAIL'),
+        'clientIp' => $ip,
     ]);
 }
 
@@ -251,6 +252,43 @@ if ($action === 'notify' && ($body['event'] ?? '') === 'approval_decided') {
         ])) ? 1 : 0;
     }
     respond(['ok' => true, 'sent' => $sent]);
+}
+
+// ------------------------------------------------- public: password reset
+// Sends our own branded reset email (from MAIL_FROM via Microsoft 365)
+// instead of Firebase's noreply one. The link opens /reset-password on the
+// portal. Always answers "ok" so it can't be used to discover accounts.
+if ($action === 'password_reset') {
+    $email = strtolower(trim((string) ($body['email'] ?? '')));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        fail('Enter a valid email address.');
+    }
+    if (!RateLimit::hit('reset-ip', $ip, 30, 3600) || !RateLimit::hit('reset-email', $email, 3, 900)) {
+        respond(['ok' => true]); // silently drop floods; same answer as success
+    }
+    // Send the link for the site the request came from (tickets or assets).
+    $base = in_array(rtrim($origin, '/'), ['https://tickets.syseze.com', 'https://assets.syseze.com'], true) ? rtrim($origin, '/') : $portal;
+    try {
+        $user = $findUserByEmail($email);
+        if ($user && ($user['active'] ?? true) === false) {
+            respond(['ok' => true]); // deactivated: say nothing
+        }
+        $code = $fb->passwordResetCode($email);
+        if ($code !== null) {
+            $name = (string) (($user['name'] ?? '') ?: $email);
+            $link = $base . '/reset-password?oobCode=' . rawurlencode($code);
+            $safeSend($email, $name, 'Reset your SysEze password', Mail::render([
+                'heading' => 'Reset your password',
+                'intro' => "Hi {$name},\nWe received a request to reset the password for your SysEze IT Service Portal account ({$email}). Click the button below to choose a new password. The link works once and expires in 1 hour.",
+                'button' => ['label' => 'Choose a new password', 'url' => $link],
+                'footer' => 'If you did not ask for this, you can ignore this email — your password stays the same. Never share this link.',
+            ]));
+            $audit('user.password_reset_requested', $email, ['via' => 'self-service', 'site' => $base]);
+        }
+    } catch (Throwable $e) {
+        error_log('[portal-api] password_reset: ' . $e->getMessage());
+    }
+    respond(['ok' => true]);
 }
 
 // ------------------------------------------------- public: self-registration

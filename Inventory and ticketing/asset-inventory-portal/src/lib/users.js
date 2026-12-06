@@ -11,7 +11,7 @@ import {
 } from 'firebase/auth';
 import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../firebase';
-import { callApi } from './api';
+import { callApi, requestPasswordReset } from './api';
 
 export function subscribeUserDoc(uid, onData, onError) {
   return onSnapshot(
@@ -150,7 +150,7 @@ export async function setUserActive(uid, active, changedBy) {
 }
 
 export async function sendPasswordReset(email) {
-  await sendPasswordResetEmail(auth, email);
+  await requestPasswordReset(email, () => sendPasswordResetEmail(auth, email));
 }
 
 // Server-side temporary password (Alex/IT can share it with the user over

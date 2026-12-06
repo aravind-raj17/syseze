@@ -50,6 +50,18 @@ export async function callApi(action, body = {}, { auth: withAuth = true } = {})
   return data;
 }
 
+// Branded password-reset email from our own mailbox. Falls back to
+// Firebase's built-in email only if our server can't be reached.
+export async function requestPasswordReset(email, fallback) {
+  try {
+    await callApi('password_reset', { email }, { auth: false });
+  } catch (err) {
+    if (err.status === 0 || err.status >= 500) return fallback?.();
+    throw err;
+  }
+  return undefined;
+}
+
 // Fire-and-forget notification; never throws.
 export function notify(event, payload = {}) {
   return callApi('notify', { event, ...payload }).catch((err) => {
