@@ -792,9 +792,14 @@ if ($action === 'mail_poll') {
                 $label = 'Portal: ignored (automatic)';
                 $counts['skipped']++;
             } else {
+                // The From address can be forged. Staff are only trusted when
+                // Microsoft 365 says the mail came from inside our tenant (or
+                // passed DMARC); anyone whose mail failed DMARC is ignored.
+                $auth = Inbox::senderAuth((array) ($m['internetMessageHeaders'] ?? []));
                 $sender = $findUserByEmail($from);
                 $senderActive = $sender !== null && ($sender['active'] ?? true) !== false;
-                $senderStaff = isStaffUser($sender);
+                $senderStaff = isStaffUser($sender) && in_array($auth, ['internal', 'pass'], true);
+                $senderClaimsStaff = isStaffUser($sender) && !$senderStaff;
                 $senderCompanyUser = $senderActive && in_array($sender['role'] ?? '', COMPANY_ROLES, true) && !empty($sender['clientId']);
                 $domain = Inbox::domainOf($from);
                 $unique = (string) ($m['uniqueBody']['content'] ?? '');
@@ -803,6 +808,13 @@ if ($action === 'mail_poll') {
                 $ref = Inbox::refFromSubject($subject);
                 $t = $ref ? ($fb->whereEquals('tickets', 'ref', $ref, 2)[0] ?? null) : null;
                 $handled = false;
+                if ($auth === 'fail' || $senderClaimsStaff) {
+                    error_log('[portal-api] mail_poll: unauthenticated sender ' . $from . ' (' . $auth . ')');
+                    $label = 'Portal: sender not verified, no ticket';
+                    $counts['skipped']++;
+                    $handled = true;
+                    $t = null;
+                }
                 $followUpOf = '';
                 if ($t) {
                     $tClient = (string) ($t['clientId'] ?? '');

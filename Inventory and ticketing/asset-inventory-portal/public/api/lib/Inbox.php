@@ -95,6 +95,38 @@ final class Inbox
     }
 
     /**
+     * How far we can trust the From address, from the headers Microsoft 365
+     * adds on delivery:
+     *   'internal' - sent by a signed-in user of our own tenant
+     *   'pass'     - external, and DMARC / composite authentication passed
+     *   'fail'     - DMARC or composite authentication failed (likely forged)
+     *   'unknown'  - no verdict in the headers
+     */
+    public static function senderAuth(array $headers): string
+    {
+        $authAs = '';
+        $results = '';
+        foreach ($headers as $h) {
+            $name = strtolower((string) ($h['name'] ?? ''));
+            if ($name === 'x-ms-exchange-organization-authas') {
+                $authAs = strtolower(trim((string) ($h['value'] ?? '')));
+            } elseif ($name === 'authentication-results' || $name === 'arc-authentication-results') {
+                $results .= ' ' . strtolower((string) ($h['value'] ?? ''));
+            }
+        }
+        if ($authAs === 'internal') {
+            return 'internal';
+        }
+        if (preg_match('/\b(dmarc|compauth)=fail\b/', $results)) {
+            return 'fail';
+        }
+        if (preg_match('/\b(dmarc=pass|compauth=pass)\b/', $results)) {
+            return 'pass';
+        }
+        return 'unknown';
+    }
+
+    /**
      * The new part of a reply: everything above the quoted earlier message.
      * Graph's uniqueBody usually does this already; this catches the rest
      * (Gmail "On … wrote:", Outlook "From: … Sent:", "> quoted" lines).
